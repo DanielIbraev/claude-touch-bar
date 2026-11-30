@@ -1,0 +1,288 @@
+import AppKit
+import QuartzCore
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
+    let env = Env()
+    private var touchBar = NSTouchBar()
+    private var config = AppConfig()
+    private var configError: String?
+    private var configMtime: Date?
+
+    private var pages: [String: [NSTouchBarItem.Identifier]] = [:]
+    private var pageOrder: [String] = []
+    private var widgets: [NSTouchBarItem.Identifier: Widget] = [:]
+    private(set) var currentPage = "main"
+
+    private var trayItem: NSCustomTouchBarItem?
+    private var statusItem: NSStatusItem?
+    private var timers: [Timer] = []
+    private var frame = 0
+    private var minimized = false
+    private var minimizedFor: pid_t?
+    private var lastPresent = 0.0
+
+    // MARK: Lifecycle
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        let me = NSRunningApplication.current
+        if NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").contains(where: { $0 != me }) {
+            NSApp.terminate(nil)   // already running
+            return
+        }
+        env.app = self
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
+                                                     forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+        loadConfig()
+        setupTray()
+        setupMenuBar()
+
+        env.claude.onDone = { [weak self] _ in
+            if self?.config.chime == true || UserDefaults.standard.bool(forKey: "chimeOnDone") { NSSound(named: "Glass")?.play() }
+            self?.restoreIfMinimized()
+        }
+        env.claude.onAttention = { [weak self] in
+            if self?.config.chime == true || UserDefaults.standard.bool(forKey: "chimeOnDone") { NSSound(named: "Ping")?.play() }
+            self?.restoreIfMinimized()
+        }
+
+        schedule()
+
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(self, selector: #selector(appActivated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        for n in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            ws.addObserver(self, selector: #selector(wake), name: n, object: nil)
+        }
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(wake), name: .init("com.apple.screenIsUnlocked"), object: nil)
+
+        present()
+    }
+
+    func applicationWillTerminate(_ note: Notification) {
+        env.caffeine.stop()
+        TouchBarPrivate.dismiss(touchBar)
+        if let trayItem {
+            TouchBarPrivate.setControlStripPresence(trayItem.identifier, false)
+            TouchBarPrivate.removeTrayItem(trayItem)
+        }
+    }
+
+    private func schedule() {
+        timers.forEach { $0.invalidate() }
+        let anim = Timer(timeInterval: 1 / config.fps, repeats: true) { [weak self] _ in self?.animateFrame() }
+        let ticker = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+        let guardTimer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.watchdog() }
+        timers = [anim, ticker, guardTimer]
+        timers.forEach { RunLoop.main.add($0, forMode: .common) }
+        tick()
+    }
+
+    // MARK: Config & pages
+
+    private func loadConfig() {
+        let (c, err) = AppConfig.load()
+        config = c
+        configError = err
+        configMtime = (try? FileManager.default.attributesOfItem(atPath: AppConfig.url.path))?[.modificationDate] as? Date
+        if let a = c.accent { Theme.accent = a }
+        if let err { NSLog("ClaudeBar: \(err)"); notify("⚠️ \(err)") }
+        build()
+    }
+
+    private static var needsEsc: Bool {
+        // Touch Bar Macs from 2019 (16") / 2020 (13") onward have a physical Esc key.
+        var size = 0
+        sysctlbyname("hw.model", nil, &size, nil, 0)
+        var buf = [CChar](repeating: 0, count: size)
+        sysctlbyname("hw.model", &buf, &size, nil, 0)
+        let model = String(cString: buf)
+        let physical = ["MacBookPro16,", "MacBookPro17,", "MacBookPro18,", "Mac14,7"]
+        return model.hasPrefix("MacBookPro") && !physical.contains { model.hasPrefix($0) }
+    }
+
+    private func build() {
+        widgets.removeAll()
+        pages.removeAll()
+        pageOrder.removeAll()
+        let addEsc = config.escButton == "always" || (config.escButton == "auto" && Self.needsEsc)
+
+        for page in config.pages {
+            var ids: [NSTouchBarItem.Identifier] = []
+            var items = page.items
+            if addEsc, !items.contains(where: { $0.type == "esc" }) { items.insert(WidgetConfig(type: "esc"), at: 0) }
+            for (i, item) in items.enumerated() {
+                if item.type == "spacer", item.number("width") == nil { ids.append(.flexibleSpace); continue }
+                guard let w = Registry.make(item, env: env) else {
+                    NSLog("ClaudeBar: unknown widget type \"\(item.type)\"")
+                    continue
+                }
+                let id = NSTouchBarItem.Identifier("claudebar.\(page.name).\(i).\(item.type)")
+                widgets[id] = w
+                ids.append(id)
+            }
+            pages[page.name] = ids
+            pageOrder.append(page.name)
+        }
+
+        let bar = NSTouchBar()
+        bar.delegate = self
+        touchBar = bar
+        if pages[currentPage] == nil { currentPage = pageOrder.first ?? "main" }
+        touchBar.defaultItemIdentifiers = pages[currentPage] ?? []
+        if !minimized, lastPresent > 0 { present() }
+    }
+
+    func showPage(_ name: String) {
+        var target = name
+        if name == "next" || name == "prev" {
+            let i = pageOrder.firstIndex(of: currentPage) ?? 0
+            let n = pageOrder.count
+            target = pageOrder[(i + (name == "next" ? 1 : n - 1)) % max(1, n)]
+        }
+        guard let ids = pages[target] else { notify("No page \"\(target)\""); return }
+        currentPage = target
+        touchBar.defaultItemIdentifiers = ids
+        visibleWidgets.forEach { $0.update() }
+    }
+
+    private var visibleWidgets: [Widget] { (pages[currentPage] ?? []).compactMap { widgets[$0] } }
+
+    func touchBar(_ touchBar: NSTouchBar, makeItemForIdentifier id: NSTouchBarItem.Identifier) -> NSTouchBarItem? {
+        guard let w = widgets[id] else { return nil }
+        let item = NSCustomTouchBarItem(identifier: id)
+        item.view = w
+        item.visibilityPriority = w.priority
+        return item
+    }
+
+    // MARK: Presenting (always-on)
+
+    @objc func present() {
+        minimized = false
+        minimizedFor = nil
+        lastPresent = CACurrentMediaTime()
+        TouchBarPrivate.setShowsCloseBox(false)
+        TouchBarPrivate.present(touchBar, fullWidth: true, trayID: .claudeBarTray)
+    }
+
+    func minimize() {
+        minimized = true
+        minimizedFor = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        TouchBarPrivate.minimize(touchBar)
+    }
+
+    private func restoreIfMinimized() { if minimized { present() } }
+
+    /// macOS takes the Touch Bar back after sleep, lock, or when TouchBarServer restarts.
+    /// Every 2 s: if our bar isn't on screen and the user didn't ask to hide it, put it back.
+    private func watchdog() {
+        guard !minimized else { return }
+        let anyTouch = visibleWidgets.contains { $0.pressed }
+        if !touchBar.isVisible, !anyTouch, CACurrentMediaTime() - lastPresent > 1.5 { present() }
+    }
+
+    @objc private func appActivated(_ note: Notification) {
+        let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        if minimized { if app?.processIdentifier != minimizedFor { present() } } else { present() }
+    }
+
+    @objc private func wake() {
+        for delay in [0.5, 2.0, 5.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, !self.minimized else { return }
+                self.present()
+            }
+        }
+    }
+
+    // MARK: Ticks
+
+    private func tick() {
+        env.tick()
+        visibleWidgets.forEach { $0.update() }
+        // hot-reload config.json
+        let m = (try? FileManager.default.attributesOfItem(atPath: AppConfig.url.path))?[.modificationDate] as? Date
+        if m != configMtime { loadConfig(); schedule(); notify("Config reloaded") }
+    }
+
+    private func animateFrame() {
+        frame &+= 1
+        for w in visibleWidgets where w.wantsAnimation { w.animate(frame: frame) }
+    }
+
+    /// Brief message in the menu bar tooltip + log (and a sound for errors).
+    func notify(_ text: String) {
+        NSLog("ClaudeBar: \(text)")
+        statusItem?.button?.toolTip = "ClaudeBar — \(text)"
+    }
+
+    // MARK: URL scheme: claudebar://present | reload | page/<name> | app-keys | config
+
+    @objc private func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let s = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let url = URL(string: s) else { return }
+        let cmd = url.host ?? ""
+        switch cmd {
+        case "present": present()
+        case "reload": loadConfig(); schedule()
+        case "page": showPage(url.pathComponents.dropFirst().first ?? "main"); present()
+        case "app-keys": minimize()
+        case "config": openConfig()
+        case "hide-test": TouchBarPrivate.minimize(touchBar)   // simulate macOS stealing the bar (watchdog test)
+        default: NSLog("ClaudeBar: unknown URL \(s)")
+        }
+    }
+
+    // MARK: Tray + menu bar
+
+    private func setupTray() {
+        let item = NSCustomTouchBarItem(identifier: .claudeBarTray)
+        let button = NSButton(image: Clawd.icon(height: 16), target: self, action: #selector(present))
+        button.bezelColor = NSColor(white: 0.18, alpha: 1)
+        item.view = button
+        trayItem = item
+        TouchBarPrivate.addTrayItem(item)
+        TouchBarPrivate.setControlStripPresence(.claudeBarTray, true)
+    }
+
+    private func setupMenuBar() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.image = Clawd.icon(height: 14)
+        item.button?.toolTip = "ClaudeBar"
+        let menu = NSMenu()
+        func add(_ title: String, _ sel: Selector, _ key: String = "") {
+            let m = NSMenuItem(title: title, action: sel, keyEquivalent: key)
+            m.target = self
+            menu.addItem(m)
+        }
+        add("Show ClaudeBar on Touch Bar", #selector(present))
+        add("Show App's Own Touch Bar Keys", #selector(menuMinimize))
+        menu.addItem(.separator())
+        add("Customize… (edit config.json)", #selector(openConfig), ",")
+        add("Reload Config", #selector(menuReload), "r")
+        let chime = NSMenuItem(title: "Chime When Claude Finishes", action: #selector(toggleChime(_:)), keyEquivalent: "")
+        chime.target = self
+        chime.state = UserDefaults.standard.bool(forKey: "chimeOnDone") ? .on : .off
+        menu.addItem(chime)
+        add("Recount Claude Usage", #selector(rescan))
+        menu.addItem(.separator())
+        add("ClaudeBar on GitHub", #selector(openGitHub))
+        menu.addItem(NSMenuItem(title: "Quit ClaudeBar (restore normal Touch Bar)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        item.menu = menu
+        statusItem = item
+    }
+
+    @objc private func menuMinimize() { minimize() }
+    @objc private func menuReload() { loadConfig(); schedule() }
+    @objc private func rescan() { env.usage.refresh() }
+    @objc func openConfig() { NSWorkspace.shared.open(AppConfig.url) }
+    @objc private func openGitHub() { NSWorkspace.shared.open(URL(string: "https://github.com/DanielIbraev/claude-touch-bar")!) }
+    @objc private func toggleChime(_ sender: NSMenuItem) {
+        let on = !UserDefaults.standard.bool(forKey: "chimeOnDone")
+        UserDefaults.standard.set(on, forKey: "chimeOnDone")
+        sender.state = on ? .on : .off
+        if on { NSSound(named: "Glass")?.play() }
+    }
+}
+
+extension NSTouchBarItem.Identifier {
+    static let claudeBarTray = Self("claudebar.tray")
+}

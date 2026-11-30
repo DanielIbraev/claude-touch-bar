@@ -1,0 +1,21 @@
+// Pages used to render the README gallery (ClaudeBar --render-preview docs/img --config docs/showcase.json)
+{
+  "pages": [
+    { "name": "gallery-media", "items": [
+      { "type": "now-playing", "width": 230 }, "visualizer", "media-controls",
+      "claude-avatar", "claude-sessions", "claude-limits", "spacer", "mute"
+    ]},
+    { "name": "gallery-focus", "items": [
+      "pomodoro", "stopwatch", "calendar", { "type": "weather", "location": "San Francisco" },
+      { "type": "crypto", "symbol": "BTC" }, "date", { "type": "world-clock", "timezone": "Asia/Tokyo", "label": "Tokyo" }
+    ]},
+    { "name": "gallery-custom", "items": [
+      { "type": "app", "app": "com.apple.Safari" }, { "type": "app", "app": "com.apple.Terminal" }, { "type": "app", "app": "com.apple.finder" },
+      { "type": "button", "symbol": "globe", "label": "claude.ai", "width": 96, "tap": "url:https://claude.ai" },
+      { "type": "script", "command": "echo main", "label": "GIT BRANCH", "symbol": "arrow.triangle.branch", "width": 110 },
+      { "type": "key", "keys": "cmd+shift+4", "symbol": "camera.metering.matrix", "label": "Snip", "width": 70 },
+      { "type": "text", "text": "ship it 🚀", "width": 90 },
+      "wifi", "sleep-display", "network", "spacer", "page:main"
+    ]}
+  ]
+}

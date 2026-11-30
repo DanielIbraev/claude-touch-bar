@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>com.claudebar.touchbar</string>
+    <key>CFBundleName</key><string>ClaudeBar</string>
+    <key>CFBundleDisplayName</key><string>ClaudeBar</string>
+    <key>CFBundleExecutable</key><string>ClaudeBar</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.0.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>12.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>ClaudeBar commands</string>
+            <key>CFBundleURLSchemes</key><array><string>claudebar</string></array>
+        </dict>
+    </array>
+    <key>NSAppleEventsUsageDescription</key><string>ClaudeBar talks to Spotify / Music to show what's playing, and to System Events to toggle Dark Mode.</string>
+    <key>NSCalendarsUsageDescription</key><string>The calendar widget shows your next event on the Touch Bar.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key><string>The calendar widget shows your next event on the Touch Bar.</string>
+</dict>
+</plist>

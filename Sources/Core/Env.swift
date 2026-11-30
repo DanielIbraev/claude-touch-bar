@@ -1,0 +1,82 @@
+import AppKit
+import QuartzCore
+
+/// Animation clock. In preview/demo rendering it is driven manually so GIFs are deterministic.
+enum Clock {
+    static var demoTime: Double?
+    static var isDemo: Bool { demoTime != nil }
+    static func t() -> Double { demoTime ?? CACurrentMediaTime() }
+    /// Wall-clock date (pinned to 9:41 in demo mode, like Apple's screenshots).
+    static func date() -> Date {
+        guard let t = demoTime else { return Date() }
+        var c = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        c.hour = 9; c.minute = 41
+        return (Calendar.current.date(from: c) ?? Date()).addingTimeInterval(t)
+    }
+}
+
+/// Shared services. Each one is created lazily the first time a widget asks for it,
+/// so unused features cost nothing.
+final class Env {
+    weak var app: AppDelegate?
+    private var pollers: [(Double, () -> Void)] = []   // (interval, fn)
+    private var lastPoll: [Int: Double] = [:]
+
+    lazy var claude: ClaudeMonitor = { let m = ClaudeMonitor(); register(1) { m.poll() }; return m }()
+    lazy var usage: UsageMonitor = { let m = UsageMonitor(); if !Clock.isDemo { m.refresh() }; register(45) { m.refresh() }; return m }()
+    lazy var system: SystemMonitor = { let m = SystemMonitor(); m.sample(); register(1) { m.sample() }; return m }()
+    lazy var network: NetworkMonitor = { let m = NetworkMonitor(); register(1) { m.sample() }; return m }()
+    lazy var media: MediaMonitor = { let m = MediaMonitor(); m.poll(); register(1.5) { m.poll() }; return m }()
+    lazy var caffeine = Caffeine()
+
+    private func register(_ interval: Double, _ fn: @escaping () -> Void) {
+        pollers.append((interval, fn))
+    }
+
+    /// Called once a second by the app.
+    func tick() {
+        guard !Clock.isDemo else { return }
+        let now = CACurrentMediaTime()
+        for (i, p) in pollers.enumerated() where now - (lastPoll[i] ?? 0) >= p.0 - 0.05 {
+            lastPoll[i] = now
+            p.1()
+        }
+    }
+}
+
+/// Actions any widget can be configured with via "tap" / "hold":
+///   open:/Applications/Safari.app   url:https://claude.ai   shell:say hello
+///   keys:cmd+shift+4   page:tools   present   app-keys
+enum Actions {
+    static func perform(_ spec: String, env: Env) {
+        let parts = spec.split(separator: ":", maxSplits: 1).map(String.init)
+        let kind = parts[0].lowercased()
+        let arg = parts.count > 1 ? parts[1] : ""
+        switch kind {
+        case "open":
+            if arg.hasPrefix("/") || arg.hasPrefix("~") {
+                let path = (arg as NSString).expandingTildeInPath
+                if path.hasSuffix(".app") { SystemActions.openApp(path) } else { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+            } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: arg) {
+                NSWorkspace.shared.openApplication(at: url, configuration: .init())
+            } else {
+                SystemActions.run("/usr/bin/open", ["-a", arg])
+            }
+        case "url", "http", "https":
+            let s = kind == "url" ? arg : spec
+            if let u = URL(string: s) { NSWorkspace.shared.open(u) }
+        case "shell":
+            SystemActions.run("/bin/zsh", ["-lc", arg])
+        case "keys":
+            Keyboard.press(combo: arg)
+        case "page":
+            env.app?.showPage(arg)
+        case "present":
+            env.app?.present()
+        case "app-keys":
+            env.app?.minimize()
+        default:
+            NSLog("ClaudeBar: unknown action \(spec)")
+        }
+    }
+}
