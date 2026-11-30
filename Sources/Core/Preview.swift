@@ -41,7 +41,7 @@ final class PreviewBar {
         }
     }
 
-    func render(at t: Double) -> NSBitmapImageRep {
+    func render(at t: Double, scale: CGFloat = 2) -> NSBitmapImageRep {
         Clock.demoTime = t
         env.system.demo(t)
         env.network.demo(t)
@@ -53,7 +53,7 @@ final class PreviewBar {
             w.needsDisplay = true
             w.subviews.forEach { $0.needsDisplay = true }
         }
-        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2008, pixelsHigh: 60, bitsPerSample: 8,
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(1004 * scale), pixelsHigh: Int(30 * scale), bitsPerSample: 8,
                                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                    bytesPerRow: 0, bitsPerPixel: 0)!
         rep.size = Self.size

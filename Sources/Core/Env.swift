@@ -9,10 +9,21 @@ enum Clock {
     /// Wall-clock date (pinned to 9:41 in demo mode, like Apple's screenshots).
     static func date() -> Date {
         guard let t = demoTime else { return Date() }
+        if let n = Demo.now { return n }
         var c = Calendar.current.dateComponents([.year, .month, .day], from: Date())
         c.hour = 9; c.minute = 41
         return (Calendar.current.date(from: c) ?? Date()).addingTimeInterval(t)
     }
+}
+
+/// Scripted values for previews and the promo video (only read while Clock.isDemo).
+enum Demo {
+    static var battery: (pct: Int, charging: Bool, onAC: Bool)?
+    static var pomodoro: Double?          // 0…1 progress; ≥1 shows "Done!"
+    static var nightShift = false
+    static var summary: ((Double) -> ClaudeMonitor.Summary)?
+    static var mood: String?              // forces Clawd's mood in claude-avatar
+    static var now: Date?                 // wall clock shown by clock widgets
 }
 
 /// Shared services. Each one is created lazily the first time a widget asks for it,

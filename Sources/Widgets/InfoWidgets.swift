@@ -298,13 +298,18 @@ final class PomodoroWidget: Widget {
     override func defaultTap(at p: NSPoint) { doneAt = nil; running.toggle(); lastT = Clock.t(); needsDisplay = true }
     override func defaultHold() { doneAt = nil; running = false; remaining = total; needsDisplay = true }
     override func draw(_ dirtyRect: NSRect) {
+        if Clock.isDemo, let f = Demo.pomodoro, f >= 1 {
+            panel(color: Theme.green.withAlphaComponent(0.35))
+            twoLine("Done! 🎉", "FOCUS COMPLETE", topColor: Theme.green)
+            return
+        }
         if let d = doneAt, Clock.t() - d < 15 {
             panel(color: Theme.green.withAlphaComponent(0.35))
             twoLine("Done! 🎉", "TAP FOR ANOTHER", topColor: Theme.green)
             return
         }
         panel()
-        let shown = Clock.isDemo ? total * 0.62 : remaining
+        let shown = Clock.isDemo ? total * (1 - (Demo.pomodoro ?? 0.38)) : remaining
         let idle = !running && shown >= total && !Clock.isDemo
         let c = NSPoint(x: 17, y: 15)
         Ring.draw(center: c, radius: 9.5, value: idle ? 0 : 1 - shown / total, color: Theme.red)

@@ -71,6 +71,7 @@ final class SystemMonitor {
         cpu = 0.32 + 0.18 * sin(t * 1.3) + 0.08 * sin(t * 4.1)
         memory = 0.64 + 0.03 * sin(t * 0.7)
         battery = 82; charging = true; onAC = true; minutesLeft = 47
+        if let b = Demo.battery { battery = b.pct; charging = b.charging; onAC = b.onAC; minutesLeft = b.charging ? 52 : 38 }
         cpuHistory = (0..<60).map { i in let x = t - Double(59 - i) * 0.25; return 0.32 + 0.18 * sin(x * 1.3) + 0.08 * sin(x * 4.1) }
     }
 

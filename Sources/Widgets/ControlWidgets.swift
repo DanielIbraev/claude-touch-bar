@@ -228,7 +228,7 @@ final class NightShiftWidget: IconButtonWidget {
     override class var defaultWidth: CGFloat { 112 }
     override var defaultSymbol: String { isActive ? "moon.fill" : "moon" }
     override var defaultLabel: String? { "Night Shift" }
-    override var isActive: Bool { !Clock.isDemo && NightShift.isOn }
+    override var isActive: Bool { Clock.isDemo ? Demo.nightShift : NightShift.isOn }
     override var activeColor: NSColor { Theme.amber }
     override func defaultTap(at p: NSPoint) { NightShift.set(!NightShift.isOn) }
 }

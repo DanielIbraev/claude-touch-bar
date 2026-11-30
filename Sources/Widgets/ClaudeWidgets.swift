@@ -208,10 +208,14 @@ final class ClawdWidget: Widget {
             }
         }()
         if let (m, until) = tapMood { if Clock.t() < until { mood = m } else { tapMood = nil } }
+        if let forced = config.string("mood"), let m = Self.moods[forced] { mood = m }   // e.g. "dance", "sleepy"
+        if Clock.isDemo, let forced = Demo.mood, let m = Self.moods[forced] { mood = m }
         clawdView.clawd.mood = mood
         clawdView.needsDisplay = true
     }
 
+    static let moods: [String: Clawd.Mood] = ["idle": .idle, "working": .working, "happy": .happy, "attention": .attention,
+                                              "sleepy": .sleepy, "love": .love, "worried": .worried, "dance": .dance]
     override func defaultTap(at p: NSPoint) { tapMood = ([.love, .dance].randomElement()!, Clock.t() + 2.5) }
     override func defaultHold() { SystemActions.activateOwner(of: env.claude.summary(now: Date()).focusPid) }
     override func draw(_ dirtyRect: NSRect) { if config.bool("panel") == true { panel() } }

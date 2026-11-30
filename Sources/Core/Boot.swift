@@ -8,6 +8,7 @@ final class BootWidget: Widget {
     struct Slot { let rect: NSRect; let image: NSImage }
 
     static let duration = 5.0
+    static var greeting = "Hi! Setting up your bar…"
     private var slots: [Slot] = []
     private let clawd = Clawd()
     private var start = 0.0
@@ -35,6 +36,8 @@ final class BootWidget: Widget {
             v.frame = NSRect(x: 0, y: 0, width: vw, height: 30)
             holder.addSubview(v)
             v.update(); v.animate(frame: 1)
+            // Clawd is the one doing the building — leave his seat empty until the real bar takes over
+            if v is ClaudeWidget || v is ClawdWidget { v.subviews.forEach { $0.isHidden = true } }
             v.subviews.forEach { $0.needsDisplay = true }
             let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(vw * 2), pixelsHigh: 60, bitsPerSample: 8, samplesPerPixel: 4,
                                        hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -111,7 +114,7 @@ final class BootWidget: Widget {
         ctx.restoreGState()
         if e < 0.95 {
             let a = CGFloat(min(1, max(0, (e - 0.2) / 0.25)) * min(1, max(0, (0.95 - e) / 0.2)))
-            drawText("Hi! Setting up your bar…", font: Theme.font(11, .semibold), color: Theme.cream.withAlphaComponent(a),
+            drawText(Self.greeting, font: Theme.font(11, .semibold), color: Theme.cream.withAlphaComponent(a),
                      in: NSRect(x: walkerX + 54, y: 8, width: 220, height: 15))
         }
         if e > 4.4 { sparkles(ctx, around: NSRect(x: walkerX, y: 0, width: 40, height: 30), age: e - 4.4) }

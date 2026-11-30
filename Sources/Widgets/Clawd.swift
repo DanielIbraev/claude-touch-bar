@@ -127,7 +127,8 @@ final class Clawd {
             let zc = 16.5 / q + ph * 2, zr = (3 - ph * 4) / q
             let a = sin(ph * .pi)
             let col = Theme.cream.withAlphaComponent(a)
-            epx(zc, zr, 3, 1, col, scale: q); epx(zc + 1, zr + 1, 1, 1, col, scale: q); epx(zc, zr + 2, 3, 1, col, scale: q)
+            epx(zc, zr, 4, 1, col, scale: q); epx(zc + 2, zr + 1, 1, 1, col, scale: q)
+            epx(zc + 1, zr + 2, 1, 1, col, scale: q); epx(zc, zr + 3, 4, 1, col, scale: q)
         case .love:
             let ph = CGFloat((mt * 0.8).truncatingRemainder(dividingBy: 1))
             let q: CGFloat = 0.6

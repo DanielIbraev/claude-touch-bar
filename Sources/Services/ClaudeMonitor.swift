@@ -269,7 +269,7 @@ final class ClaudeMonitor {
     }
 
     func summary(now: Date) -> Summary {
-        if Clock.isDemo { return Self.demoSummary(Clock.t()) }
+        if Clock.isDemo { return Demo.summary?(Clock.t()) ?? Self.demoSummary(Clock.t()) }
         let live = Array(sessions.values)
         let active = live.filter { isActive($0.status) }
             .sorted { (activeSince[$0.pid] ?? $0.statusUpdatedAt) > (activeSince[$1.pid] ?? $1.statusUpdatedAt) }
