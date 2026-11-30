@@ -14,6 +14,10 @@ final class Clawd {
 
     var mood: Mood = .idle { didSet { if mood != oldValue { moodStart = Clock.t() } } }
     var bodyColor = Theme.orange
+    /// Construction gear for the startup intro.
+    var hardHat = false
+    var hammer = 0            // 0 none · 1 raised · 2 striking
+    var lookOverride: Int?
     private(set) var moodStart = Clock.t()
 
     private var nextBlink = 0.0, blinkStart = -10.0
@@ -67,6 +71,7 @@ final class Clawd {
             dy = Int(t * 8) % 2 == 0 ? -1 : 0
         }
 
+        if hammer == 1 { armR = 1 }
         let o = CGPoint(x: origin.x + CGFloat(dx) * p, y: origin.y + CGFloat(dy) * p)
         func px(_ c: Int, _ r: Int, _ w: Int = 1, _ h: Int = 1, _ color: NSColor) {
             ctx.setFillColor(color.cgColor)
@@ -79,8 +84,17 @@ final class Clawd {
         px(14, armR == 1 ? 2 : 4, 2, 2, body)
         for (i, c) in [3, 5, 10, 12].enumerated() where legs[i] > 0 { px(c, 8, 1, legs[i], body) }
 
+        // Construction gear
+        if hardHat { Clawd.drawHat(ctx, origin: o, p: p) }
+        if hammer == 1 {          // raised: arm up, hammer over the head
+            px(16, -1, 1, 4, Theme.rgb(0x8B5A2B)); px(15, -3, 3, 2, Theme.rgb(0x9AA0A6)); px(15, -3, 3, 1, Theme.rgb(0xC9CED3))
+        } else if hammer == 2 {   // striking: swung down in front
+            px(16, 5, 3, 1, Theme.rgb(0x8B5A2B)); px(19, 3, 2, 4, Theme.rgb(0x9AA0A6)); px(19, 3, 1, 4, Theme.rgb(0xC9CED3))
+        }
+
         // Eyes
-        let el = 4 + lookX, er = 11 + lookX
+        let look = lookOverride ?? lookX
+        let el = 4 + look, er = 11 + look
         let blinking = t - blinkStart < 0.13
         switch mood {
         case .happy, .dance:
@@ -166,6 +180,18 @@ final class Clawd {
             wiggleUntil = t + 0.35
             nextWiggle = t + Double.random(in: 5...10)
         }
+    }
+
+    /// Yellow pixel hard hat sitting on Clawd's head (rows −2…0).
+    static func drawHat(_ ctx: CGContext, origin o: CGPoint, p: CGFloat, alpha: CGFloat = 1) {
+        func px(_ c: Int, _ r: Int, _ w: Int, _ h: Int, _ color: NSColor) {
+            ctx.setFillColor(color.withAlphaComponent(alpha).cgColor)
+            ctx.fill(CGRect(x: o.x + CGFloat(c) * p, y: o.y + CGFloat(r) * p, width: CGFloat(w) * p, height: CGFloat(h) * p))
+        }
+        px(5, -2, 6, 1, Theme.rgb(0xF5C451))
+        px(3, -1, 10, 1, Theme.rgb(0xF5C451))
+        px(1, 0, 14, 1, Theme.rgb(0xE0A82E))
+        px(7, -2, 2, 2, Theme.rgb(0xFFE08A))     // ridge highlight
     }
 
     // MARK: Static icon (menu bar / control strip)

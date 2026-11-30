@@ -503,10 +503,14 @@ enum TouchBarDisplay {
     private typealias SetStep = @convention(c) (UnsafeMutableRawPointer, Int64) -> Int32
     private typealias Act = @convention(c) (UnsafeMutableRawPointer) -> Int32
 
-    private static let client: UnsafeMutableRawPointer? = {
-        guard let lib, let s = dlsym(lib, "DFRBrightnessClientCreate") else { return nil }
-        return unsafeBitCast(s, to: Create.self)(nil)
-    }()
+    private static var cached: UnsafeMutableRawPointer?
+    private static var client: UnsafeMutableRawPointer? {
+        if cached == nil, let lib, let s = dlsym(lib, "DFRBrightnessClientCreate") { cached = unsafeBitCast(s, to: Create.self)(nil) }
+        return cached
+    }
+
+    /// The connection can go stale across sleep — make a new one.
+    static func reconnect() { cached = nil }
 
     private static func fn<T>(_ name: String, _ t: T.Type) -> T? {
         guard let lib, let s = dlsym(lib, name) else { return nil }

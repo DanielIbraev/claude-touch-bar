@@ -1,4 +1,4 @@
-// "A Day with Clawd" — ClaudeBar's promo video, rendered frame by frame from the real widgets.
+// ClaudeBar promo video, rendered frame by frame from the real widgets and the real editor.
 //
 //   video/make-video.sh          builds this, renders 16:9 + 4:5, adds the soundtrack
 //
@@ -7,6 +7,7 @@
 
 import AppKit
 import CoreText
+import SwiftUI
 
 // MARK: - Setup
 
@@ -97,131 +98,127 @@ func barImage(_ bar: PreviewBar, _ t: Double) -> NSImage {
 let full: (CGFloat, CGFloat) = (-70, 1074)
 var scenes: [Scene] = []
 
-// 1 · 8:59 → 9:00 — dark bar, then Clawd builds it
+// ---------------------------------------------------------------------------------------------
+// Timeline (≈28 s): hook → before → Clawd builds → day montage → the editor → 48 widgets → notch → end
+// ---------------------------------------------------------------------------------------------
+
+// 1 · Hook
+let hook = Scene(0, 2.4, clock: [], captions: [], sky: (0x0B0A0A, 0x15110F), cams: [])
+hook.special = "hook"
+scenes.append(hook)
+
+// 2 · Before: the stock Touch Bar
+let before = Scene(2.4, 4.4, clock: [], captions: [(0, "Your Touch Bar right now:"), (0.9, "…kinda useless 😐")],
+                   sky: (0x1A1A1E, 0x26262C), cams: [Cam(t: 0, x0: full.0, x1: full.1)])
+before.special = "before"
+scenes.append(before)
+
+// 3 · Clawd builds the bar (hard hat + hammer), sped up a little
 Demo.now = date(9, 0)
-Demo.summary = { _ in summary(.idle, "Good morning!", "Ready when you are") }
-BootWidget.greeting = "gm ☀︎"
+Demo.summary = { _ in summary(.working, "Refactor auth flow", "working · 1:23") }
 let bootEnv = Env(); bootEnv.system.demo(0); bootEnv.media.demo()
 Clock.demoTime = 2
 let boot = BootWidget.make(page: page(mainItems), width: 1004, env: bootEnv)
 boot.translatesAutoresizingMaskIntoConstraints = true
 boot.frame = NSRect(x: 0, y: 0, width: 1004, height: 30)
-let s1 = Scene(0, 6.0, clock: [(0, "8:59 AM"), (1.0, "9:00 AM")], captions: [(0, ""), (1.0, "Clawd sets up your Touch Bar")], sky: (0x231C33, 0x4A2D3B),
-               cams: [Cam(t: 0, x0: -60, x1: 360), Cam(t: 1.6, x0: -60, x1: 360), Cam(t: 3.4, x0: full.0, x1: full.1)])
-s1.render = { t in
-    guard t >= 1.0 else { return nil }
-    Clock.demoTime = t - 1.0
+let bootSpeed = 1.2
+let buildLen = boot.total / bootSpeed + 0.3
+let s3 = Scene(4.4, 4.4 + buildLen, clock: [], captions: [(0, "Meet Clawd. He builds your bar."), (buildLen - 1.1, "…then gets to work.")],
+               sky: (0x231C33, 0x4A2D3B),
+               cams: [Cam(t: 0, x0: 560, x1: 1074), Cam(t: buildLen * 0.55, x0: full.0, x1: full.1)])
+s3.render = { t in
+    Clock.demoTime = min(boot.total - 0.01, t * bootSpeed)
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 5020, pixelsHigh: 150, bitsPerSample: 8, samplesPerPixel: 4,
                                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     rep.size = NSSize(width: 1004, height: 30)
     boot.cacheDisplay(in: boot.bounds, to: rep)
     let img = NSImage(size: rep.size); img.addRepresentation(rep); return img
 }
-s1.setup = { t in Demo.now = date(9, 0); Demo.summary = { _ in summary(.idle, "Good morning!", "Ready when you are") } }
-scenes.append(s1)
+scenes.append(s3)
+var t0 = s3.end
 
-// 2+3 · 10:30 working → 10:32 done (one continuous bar, so the green sweep plays)
+// 4 · Day montage — quick beats
 let workBar = PreviewBar(page: page(mainItems), env: Env())
-let s2 = Scene(6.0, 11.4, clock: [(0, "10:30 AM"), (3.0, "10:32 AM")], captions: [(0, "Claude is working on your code…"), (3.0, "Done. Clawd celebrates.")],
-               sky: (0x1B2742, 0x2C4868), cams: [Cam(t: 0, x0: full.0, x1: full.1), Cam(t: 0.9, x0: -40, x1: 470)])
-s2.setup = { t in
-    Demo.now = date(10, t < 3 ? 30 : 32)
-    Demo.summary = { bt in bt < 3
+let beat = 1.15
+let s4 = Scene(t0, t0 + beat * 2, clock: [(0, "10:30 AM"), (beat, "10:32 AM")], captions: [(0, "Claude's working…"), (beat, "✓ Done. Clawd cheers.")],
+               sky: (0x1B2742, 0x2C4868), cams: [Cam(t: 0, x0: -40, x1: 470)])
+s4.setup = { t in
+    Demo.now = date(10, t < beat ? 30 : 32); Demo.mood = nil
+    Demo.summary = { bt in bt < beat
         ? summary(.working, "Refactor auth flow", "working · \(Fmt.clock(83 + bt))")
-        : summary(.done, "Done · Refactor auth flow", "finished in 1m 27s", celebrate: bt - 3 < 2.2) }
+        : summary(.done, "Done · Refactor auth flow", "finished in 1m 27s", celebrate: true) }
 }
-s2.render = { t in barImage(workBar, t) }
-scenes.append(s2)
+s4.render = { t in barImage(workBar, t) }
+scenes.append(s4); t0 = s4.end
 
-// 4 · 12:00 lunch — music from any app
 let musicBar = PreviewBar(page: page(["page:tools", ["type": "claude-avatar", "width": 60], ["type": "now-playing", "width": 300],
                                       ["type": "visualizer", "width": 96], ["type": "media-controls", "width": 110],
                                       ["type": "output-device", "width": 170], "spacer",
                                       ["type": "brightness", "style": "compact"], ["type": "volume", "style": "compact"]]), env: Env())
-let s4 = Scene(11.4, 15.0, clock: [(0, "12:00 PM")], captions: [(0, "Lunch break. Music from any app.")], sky: (0x1D3552, 0x3D6F94),
-               cams: [Cam(t: 0, x0: -40, x1: 600), Cam(t: 3.6, x0: 40, x1: 760)])
-s4.setup = { _ in Demo.now = date(12, 0); Demo.mood = "dance"; Demo.summary = { _ in summary(.idle, "", "") } }
-s4.render = { t in barImage(musicBar, t) }
-scenes.append(s4)
+let s5 = Scene(t0, t0 + beat, clock: [(0, "12:00 PM")], captions: [(0, "Music from any app.")], sky: (0x1D3552, 0x3D6F94),
+               cams: [Cam(t: 0, x0: -40, x1: 620)])
+s5.setup = { _ in Demo.now = date(12, 0); Demo.mood = "dance"; Demo.summary = { _ in summary(.idle, "", "") } }
+s5.render = { t in barImage(musicBar, t) }
+scenes.append(s5); t0 = s5.end
 
-// 5 · 2:15 — needs you
 let askBar = PreviewBar(page: page(mainItems), env: Env())
-let s5 = Scene(15.0, 17.6, clock: [(0, "2:15 PM")], captions: [(0, "Claude needs your OK? You'll know.")], sky: (0x1C2E46, 0x34567A),
+let s6 = Scene(t0, t0 + beat, clock: [(0, "2:15 PM")], captions: [(0, "Knows when Claude needs you.")], sky: (0x1C2E46, 0x34567A),
                cams: [Cam(t: 0, x0: -40, x1: 470)])
-s5.setup = { _ in
+s6.setup = { _ in
     Demo.now = date(14, 15); Demo.mood = nil
     Demo.summary = { _ in summary(.attention, "Needs you · Deploy script", "Claude needs your permission to use Bash") }
 }
-s5.render = { t in barImage(askBar, t) }
-scenes.append(s5)
+s6.render = { t in barImage(askBar, t) }
+scenes.append(s6); t0 = s6.end
 
-// 6 · 4:40 — low battery → plugged in
 let battBar = PreviewBar(page: page(["page:tools", ["type": "claude-avatar", "width": 60], ["type": "battery", "width": 130],
-                                     ["type": "clock", "width": 82], "spacer", ["type": "brightness", "style": "compact"],
-                                     ["type": "volume", "style": "compact"]]), env: Env())
-let s6 = Scene(17.6, 21.6, clock: [(0, "4:40 PM")], captions: [(0, "Battery low…"), (2.0, "⚡ Charging. Phew.")], sky: (0x34262C, 0x8A4A2F),
-               cams: [Cam(t: 0, x0: -50, x1: 330)])
-s6.setup = { t in
-    Demo.now = date(16, 40)
-    Demo.battery = t < 2 ? (14, false, false) : (14, true, true)
-    Demo.mood = t < 2 ? "worried" : (t < 3.2 ? "happy" : "idle")
-    Demo.summary = { _ in summary(.idle, "", "") }
-}
-s6.render = { t in barImage(battBar, t) }
-scenes.append(s6)
+                                     ["type": "claude-limits", "width": 160], ["type": "clock", "width": 82], "spacer",
+                                     ["type": "brightness", "style": "compact"], ["type": "volume", "style": "compact"]]), env: Env())
+let s7 = Scene(t0, t0 + beat, clock: [(0, "4:40 PM")], captions: [(0, "⚡ Charging · plan limits · at a glance.")], sky: (0x34262C, 0x8A4A2F),
+               cams: [Cam(t: 0, x0: -50, x1: 520)])
+s7.setup = { _ in Demo.now = date(16, 40); Demo.battery = (31, true, true); Demo.mood = "happy"; Demo.summary = { _ in summary(.idle, "", "") } }
+s7.render = { t in barImage(battBar, t) }
+scenes.append(s7); t0 = s7.end
 
-// 7 · 6:00 — focus session done
 let focusBar = PreviewBar(page: page(["page:tools", ["type": "claude-avatar", "width": 60], ["type": "pomodoro", "width": 130],
                                       ["type": "clock", "width": 82], "spacer", ["type": "brightness", "style": "compact"],
                                       ["type": "volume", "style": "compact"]]), env: Env())
-let s7 = Scene(21.6, 24.2, clock: [(0, "6:00 PM")], captions: [(0, "Focus session…"), (1.6, "…done.")], sky: (0x351E2C, 0x96453A),
+let s8 = Scene(t0, t0 + beat, clock: [(0, "6:00 PM")], captions: [(0, "Focus timer: done 🎉")], sky: (0x351E2C, 0x96453A),
                cams: [Cam(t: 0, x0: -50, x1: 330)])
-s7.setup = { t in
-    Demo.now = date(18, 0); Demo.battery = (64, true, true)
-    Demo.pomodoro = t < 1.6 ? 0.72 + 0.28 * t / 1.6 : 1
-    Demo.mood = t < 1.6 ? "working" : "happy"
-}
-s7.render = { t in barImage(focusBar, t) }
-scenes.append(s7)
+s8.setup = { t in Demo.now = date(18, 0); Demo.battery = (64, true, true); Demo.pomodoro = t < 0.45 ? 0.85 + t / 3 : 1; Demo.mood = t < 0.45 ? "working" : "happy" }
+s8.render = { t in barImage(focusBar, t) }
+scenes.append(s8); t0 = s8.end
 
-// 8 · 9:30 — Night Shift
-let nightBar = PreviewBar(page: page(["page:main", "caffeinate", "dark-mode", "night-shift", "mic-mute", "screenshot", "lock",
-                                      "spacer", ["type": "brightness", "width": 110], ["type": "volume", "width": 110]]), env: Env())
-let s8 = Scene(24.2, 26.8, clock: [(0, "9:30 PM")], captions: [(0, "Night Shift on. Easy on the eyes.")], sky: (0x0E1328, 0x1E1C3A),
-               cams: [Cam(t: 0, x0: -40, x1: 620)])
-s8.setup = { _ in Demo.now = date(21, 30); Demo.nightShift = true; Demo.pomodoro = nil; Demo.mood = nil }
-s8.tint = Theme.rgb(0xFF9A3C, 0.16)
-s8.render = { t in barImage(nightBar, t) }
-scenes.append(s8)
+// 5 · The real editor (Customize window) — rendered live, driven by a script, Touch Bar updating underneath
+let s9 = Scene(t0, t0 + 5.6, clock: [], captions: [(0, "Make it yours in seconds."), (2.6, "Changes show up instantly.")],
+               sky: (0x1A1613, 0x2A1E18), cams: [])
+s9.special = "editor"
+s9.setup = { _ in Demo.pomodoro = nil; Demo.mood = nil; Demo.battery = nil; Demo.summary = { _ in summary(.working, "Refactor auth flow", "working · 1:24") } }
+scenes.append(s9); t0 = s9.end
 
-// 9 · 11:58 — goodnight
-let sleepBar = PreviewBar(page: page(["page:tools", ["type": "claude-avatar", "width": 60], ["type": "clock", "width": 82], "spacer",
-                                      ["type": "brightness", "style": "compact"], ["type": "volume", "style": "compact"]]), env: Env())
-let s9 = Scene(26.8, 30.0, clock: [(0, "11:58 PM")], captions: [(0, "Goodnight, Clawd.")], sky: (0x07090F, 0x111320),
-               cams: [Cam(t: 0, x0: -40, x1: 260), Cam(t: 3.2, x0: -10, x1: 170)])
-s9.setup = { _ in Demo.now = date(23, 58); Demo.nightShift = false; Demo.mood = "sleepy"; Demo.battery = (71, false, false) }
-s9.fadeOut = 2.0
-s9.render = { t in barImage(sleepBar, t) }
-scenes.append(s9)
+// 6 · 48 widgets
+let s10 = Scene(t0, t0 + 1.9, clock: [], captions: [], sky: (0x15131A, 0x22202A), cams: [])
+s10.special = "carousel"
+scenes.append(s10); t0 = s10.end
 
-// 10 · The notch
+// 7 · The notch
 let islandEnv = Env(); islandEnv.media.demo()
 let island = IslandController(env: islandEnv, config: [:], simulate: true)
 island.setNotchForPreview(NSSize(width: 190, height: 32))
-let s10 = Scene(30.0, 33.2, clock: [], captions: [(0, "No Touch Bar?"), (1.0, "He lives in your notch.")],
+let s11 = Scene(t0, t0 + 2.6, clock: [], captions: [(0, "No Touch Bar?"), (0.8, "It lives in your notch.")],
                 sky: (0x101218, 0x1A1D26), cams: [])
-s10.special = "island"
-s10.setup = { t in
+s11.special = "island"
+s11.setup = { t in
     Demo.mood = nil
-    Demo.summary = { _ in t < 1.1 ? summary(.working, "Refactor auth flow", "working · 1:24")
+    Demo.summary = { _ in t < 0.9 ? summary(.working, "Refactor auth flow", "working · 1:24")
                                   : summary(.done, "Done · Refactor auth flow", "finished in 1m 27s · tap to open", celebrate: true) }
 }
-scenes.append(s10)
+scenes.append(s11); t0 = s11.end
 
-// 11 · End card
-let s11 = Scene(33.2, 37.5, clock: [], captions: [], sky: (0x1A1613, 0x2A1E18), cams: [])
-s11.special = "end"
-scenes.append(s11)
+// 8 · End card
+let s12 = Scene(t0, t0 + 3.4, clock: [], captions: [], sky: (0x1A1613, 0x2A1E18), cams: [])
+s12.special = "end"
+scenes.append(s12)
 
 let total = scenes.last!.end
 
@@ -357,6 +354,7 @@ func drawEnd(_ c: CGContext, local: Double) {
     let a = CGFloat(ease(local / 0.5))
     let clawd = Clawd()
     clawd.mood = local < 1.6 ? .happy : .idle
+    clawd.hardHat = true
     let p: CGFloat = vertical ? 13 : 12
     let cw = 16 * p
     let y0: CGFloat = vertical ? H * 0.24 : H * 0.2
@@ -378,6 +376,198 @@ func drawEnd(_ c: CGContext, local: Double) {
              in: NSRect(x: 0, y: H - 50, width: W, height: 30), align: .center)
 }
 
+
+// MARK: - Hook, before, editor, carousel
+
+func typed(_ text: String, _ t: Double, cps: Double = 22) -> String { String(text.prefix(max(0, Int(t * cps)))) }
+
+func drawHook(_ c: CGContext, local: Double) {
+    let f = pixel(vertical ? 74 : 86, bold: true)
+    let l1 = typed("Got a MacBook?", local - 0.15)
+    let l2 = typed("Use Claude?", local - 1.15)
+    let y1 = H * (vertical ? 0.38 : 0.34)
+    drawText(l1, font: f, color: cream, in: NSRect(x: 0, y: y1, width: W, height: 110), align: .center)
+    drawText(l2, font: f, color: Theme.accent, in: NSRect(x: 0, y: y1 + (vertical ? 120 : 130), width: W, height: 110), align: .center)
+    if Int(local * 3) % 2 == 0, local < 2.2 {   // blinking pixel cursor
+        let line = local < 1.15 ? l1 : l2
+        let w = textWidth(line, font: f)
+        Theme.cream.setFill()
+        NSRect(x: (W + w) / 2 + 10, y: (local < 1.15 ? y1 : y1 + (vertical ? 120 : 130)) + 18, width: 14, height: 70).fill()
+    }
+}
+
+/// The plain Touch Bar most people have (drawn, not an Apple asset).
+func stockBar() -> NSImage {
+    NSImage(size: NSSize(width: 1004, height: 30), flipped: true) { _ in
+        let btn = { (r: NSRect) in NSColor(white: 0.24, alpha: 1).setFill(); NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).fill() }
+        btn(NSRect(x: 0, y: 0, width: 72, height: 30))
+        drawText("😀", font: .systemFont(ofSize: 15), color: .white, in: NSRect(x: 0, y: 5, width: 72, height: 22), align: .center)
+        btn(NSRect(x: 640, y: 0, width: 92, height: 30))
+        let sym = { (n: String, x: CGFloat) in
+            if let i = Theme.symbol(n, size: 13, weight: .medium, color: .white) {
+                i.draw(in: NSRect(x: x - i.size.width / 2, y: 15 - i.size.height / 2, width: i.size.width, height: i.size.height),
+                       from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            }
+        }
+        sym("keyboard", 686)
+        btn(NSRect(x: 742, y: 0, width: 262, height: 30))
+        for (i, n) in ["chevron.left", "sun.max.fill", "speaker.wave.1.fill", "speaker.slash.fill", "mic.fill"].enumerated() {
+            sym(n, 760 + CGFloat(i) * 56)
+        }
+        return true
+    }
+}
+let stock = stockBar()
+
+func glitch(_ c: CGContext, amount: Double, seed: Int) {
+    guard amount > 0 else { return }
+    var rng = SystemRandomNumberGenerator()
+    _ = seed
+    for _ in 0..<Int(40 * amount) {
+        let w = CGFloat.random(in: 20...220, using: &rng), h = CGFloat.random(in: 4...26, using: &rng)
+        let x = CGFloat.random(in: 0...W, using: &rng), y = CGFloat.random(in: H * 0.4...H * 0.75, using: &rng)
+        let col: NSColor = [Theme.accent, Theme.amber, .black, Theme.cream, Theme.blue].randomElement(using: &rng)!
+        col.withAlphaComponent(CGFloat(0.5 + 0.5 * amount)).setFill()
+        NSRect(x: x, y: y, width: w, height: h).fill()
+    }
+}
+
+// The editor: the real CustomizerView, offscreen, on a scratch settings file.
+let editorScratch = URL(fileURLWithPath: NSTemporaryDirectory() + "claudebar-video-settings.json")
+try? FileManager.default.removeItem(at: editorScratch)
+try! AppConfig.defaultJSON.write(to: editorScratch, atomically: true, encoding: .utf8)
+AppConfig.overrideURL = editorScratch
+let editorModel = CustomizerModel()
+let editorHost = NSHostingView(rootView: CustomizerView(model: editorModel))
+let editorWin = NSWindow(contentRect: NSRect(x: -6000, y: -6000, width: 1000, height: 760), styleMask: [.borderless], backing: .buffered, defer: false)
+editorWin.contentView = editorHost
+editorWin.orderFrontRegardless()
+var editorDone = Set<Int>()
+var editorBar: (String, PreviewBar)?
+
+/// Cursor path + clicks (editor points, 1000×760).
+let editorScript: [(t: Double, x: CGFloat, y: CGFloat, click: Int?)] = [
+    (0.0, 720, 680, nil), (0.5, 720, 680, nil), (1.05, 380, 372, nil), (1.15, 380, 372, 1),    // Music Lover
+    (1.65, 380, 372, nil), (2.2, 707, 556, nil), (2.3, 707, 556, 2),                         // + Plan limits
+    (2.75, 707, 556, nil), (3.3, 381, 170, nil), (3.4, 381, 170, 3),                         // − equalizer
+    (3.9, 381, 170, nil), (4.6, 560, 300, nil), (5.6, 560, 300, nil),
+]
+
+func editorFrame(_ local: Double) -> NSImage {
+    for (i, step) in editorScript.enumerated() where step.click != nil && local >= step.t && !editorDone.contains(i) {
+        editorDone.insert(i)
+        switch step.click! {
+        case 1: editorModel.applyPreset(Presets.all.first { $0.name == "Music Lover" }!.items)
+        case 2: editorModel.add("claude-limits")
+        default:
+            if let i = editorModel.pageIndex, let v = editorModel.pages[i].items.first(where: { $0.type == "visualizer" }) { editorModel.remove(v.id) }
+        }
+    }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+    editorHost.layoutSubtreeIfNeeded()
+    let rep = editorHost.bitmapImageRepForCachingDisplay(in: editorHost.bounds)!
+    editorHost.cacheDisplay(in: editorHost.bounds, to: rep)
+    let img = NSImage(size: editorHost.bounds.size); img.addRepresentation(rep)
+    return img
+}
+
+func cursorAt(_ local: Double) -> (CGPoint, Double?) {
+    var a = editorScript[0]
+    for s in editorScript where s.t <= local { a = s }
+    guard let b = editorScript.first(where: { $0.t > local }) else { return (CGPoint(x: a.x, y: a.y), nil) }
+    let k = ease((local - a.t) / max(0.01, b.t - a.t))
+    let click = editorScript.last { $0.click != nil && $0.t <= local }.map { local - $0.t }
+    return (CGPoint(x: mix(a.x, b.x, k), y: mix(a.y, b.y, k)), click)
+}
+
+func drawCursor(_ c: CGContext, at p: CGPoint, scale: CGFloat, click: Double?) {
+    if let ct = click, ct < 0.45 {   // click ripple
+        let r = CGFloat(ct / 0.45) * 26 * scale + 6
+        Theme.accent.withAlphaComponent(CGFloat(1 - ct / 0.45)).setStroke()
+        let ring = NSBezierPath(ovalIn: NSRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)); ring.lineWidth = 3 * scale; ring.stroke()
+    }
+    let s = scale * 1.6
+    let arrow = NSBezierPath()
+    arrow.move(to: p)
+    for q in [(0.0, 17.0), (4.2, 13.2), (7.0, 19.5), (9.6, 18.4), (6.9, 12.2), (12.0, 12.2)] {
+        arrow.line(to: NSPoint(x: p.x + CGFloat(q.0) * s, y: p.y + CGFloat(q.1) * s))
+    }
+    arrow.close()
+    NSColor.white.setFill(); arrow.fill()
+    NSColor.black.setStroke(); arrow.lineWidth = 1.2 * s; arrow.stroke()
+}
+
+func drawEditor(_ c: CGContext, local: Double) {
+    let img = editorFrame(local)
+    // crop: header + bar card + starter looks + first gallery row
+    // (NSImage coordinates start at the bottom, so the top 600 pt of the 760-pt window starts at y = 160)
+    let crop = NSRect(x: 0, y: 160, width: 1000, height: 600)
+    let k: CGFloat = vertical ? 1.0 : 1.04
+    let pop = CGFloat(ease(local / 0.45))
+    let sz = NSSize(width: crop.width * k * (0.94 + 0.06 * pop), height: crop.height * k * (0.94 + 0.06 * pop))
+    let origin = NSPoint(x: (W - sz.width) / 2, y: vertical ? H * 0.27 : H * 0.25)
+    let frame = NSRect(origin: origin, size: sz)
+    c.saveGState()
+    c.setShadow(offset: CGSize(width: 0, height: 18), blur: 40, color: NSColor(white: 0, alpha: 0.6 * pop).cgColor)
+    let clip = NSBezierPath(roundedRect: frame, xRadius: 18, yRadius: 18)
+    Theme.rgb(0x1A1816).setFill(); clip.fill()
+    c.restoreGState()
+    c.saveGState(); clip.addClip()
+    img.draw(in: frame, from: crop, operation: .sourceOver, fraction: pop, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+    c.restoreGState()
+    // fake window buttons
+    for (i, col) in [0xFF5F57, 0xFEBC2E, 0x28C840].enumerated() {
+        Theme.rgb(UInt32(col)).withAlphaComponent(pop).setFill()
+        NSBezierPath(ovalIn: NSRect(x: frame.minX + 16 + CGFloat(i) * 20, y: frame.minY + 14, width: 12, height: 12)).fill()
+    }
+    let (cp, click) = cursorAt(local)
+    let sx = sz.width / crop.width
+    drawCursor(c, at: CGPoint(x: frame.minX + cp.x * sx, y: frame.minY + cp.y * sx), scale: vertical ? 1.0 : 1.15, click: click)
+
+    // the actual Touch Bar underneath, updating as the editor changes
+    if let i = editorModel.pages.firstIndex(where: { !$0.isIslandRow }) {
+        let items = editorModel.pages[i].items.map(\.json)
+        let key = "\(items)"
+        if editorBar?.0 != key { editorBar = (key, PreviewBar(page: page(items), env: Env())) }
+        let rep = editorBar!.1.render(at: local, scale: 4)
+        let bar = NSImage(size: rep.size); bar.addRepresentation(rep)
+        let bw = vertical ? W * 0.96 : W * 0.86
+        let bh = bw * 30 / 1004
+        let by = frame.maxY + (vertical ? 36 : 26)
+        NSColor.black.setFill()
+        NSBezierPath(roundedRect: NSRect(x: (W - bw) / 2 - 8, y: by - 6, width: bw + 16, height: bh + 12), xRadius: 10, yRadius: 10).fill()
+        bar.draw(in: NSRect(x: (W - bw) / 2, y: by, width: bw, height: bh), from: .zero, operation: .sourceOver, fraction: 1,
+                 respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+        drawText("your Touch Bar, live ↑", font: rounded(vertical ? 24 : 20, .medium), color: cream.withAlphaComponent(0.55),
+                 in: NSRect(x: 0, y: by + bh + 10, width: W, height: 30), align: .center)
+    }
+}
+
+let carouselTypes = Registry.all.map(\.name).filter { $0 != "spacer" }
+let carouselImages: [(String, NSImage?)] = carouselTypes.map { t in
+    (Catalog.name(t), PreviewRenderer.image(EditableWidget(type: t, options: t == "brightness" || t == "volume" ? ["style": "slider", "width": "160"]
+                                                                                : (t == "fkeys" ? ["width": "420"] : [:]))))
+}
+
+func drawCarousel(_ c: CGContext, local: Double) {
+    let n = carouselImages.count
+    let i = min(n - 1, Int(local / (1.75 / Double(n))))
+    let (name, img) = carouselImages[i]
+    let count = max(1, Int((Double(i + 1) / Double(n) * 48).rounded()))
+    drawText("\(count)", font: pixel(vertical ? 150 : 170, bold: true), color: Theme.accent,
+             in: NSRect(x: 0, y: H * (vertical ? 0.2 : 0.14), width: W, height: 200), align: .center)
+    drawText("widgets", font: pixel(vertical ? 40 : 44), color: cream.withAlphaComponent(0.8),
+             in: NSRect(x: 0, y: H * (vertical ? 0.2 : 0.14) + 190, width: W, height: 60), align: .center)
+    if let img {
+        let k: CGFloat = min(vertical ? 4.2 : 5.2, (W * 0.8) / img.size.width)
+        let r = NSRect(x: (W - img.size.width * k) / 2, y: H * (vertical ? 0.55 : 0.58), width: img.size.width * k, height: 30 * k)
+        NSColor.black.setFill(); NSBezierPath(roundedRect: r.insetBy(dx: -10, dy: -10), xRadius: 14, yRadius: 14).fill()
+        img.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+        drawText(name, font: rounded(vertical ? 34 : 32, .semibold), color: cream.withAlphaComponent(0.75),
+                 in: NSRect(x: 0, y: r.maxY + 24, width: W, height: 44), align: .center)
+    }
+}
+
 func renderFrame(_ T: Double) {
     let ctx = NSGraphicsContext(bitmapImageRep: ctxRep)!
     NSGraphicsContext.saveGraphicsState()
@@ -396,8 +586,11 @@ func renderFrame(_ T: Double) {
     switch s.special {
     case "island": drawIsland(c, s, local: local)
     case "end": drawEnd(c, local: local)
+    case "hook": drawHook(c, local: local)
+    case "editor": drawEditor(c, local: local)
+    case "carousel": drawCarousel(c, local: local)
     default:
-        let bar = s.render(local)
+        let bar = s.special == "before" ? stock : s.render(local)
         var (x0, x1) = s.cam(local)
         if vertical, x1 - x0 > 520 {
             // portrait: stay close enough to read — follow Clawd during the intro, otherwise centre the shot
@@ -420,8 +613,9 @@ func renderFrame(_ T: Double) {
         drawDesk(c, bar: bar, sky: s.sky.1, fade: fade)
         c.restoreGState()
         if let tint = s.tint { tint.setFill(); NSRect(x: 0, y: 0, width: W, height: H).fill(using: .sourceAtop) }
+        if s.special == "before", local > 1.55 { glitch(c, amount: (local - 1.55) / 0.45, seed: Int(local * 30)) }
     }
-    if s.special != "end" { drawCaptions(c, s, local: local, prevClock: prevClock) }
+    if s.special != "end" && s.special != "hook" && s.special != "carousel" { drawCaptions(c, s, local: local, prevClock: prevClock) }
     // dip to black between the night and the notch, and in/out of the end card
     if s.special == "island", local < 0.35 { NSColor(white: 0, alpha: CGFloat(1 - local / 0.35)).setFill(); NSRect(x: 0, y: 0, width: W, height: H).fill() }
     if T > total - 0.5 { NSColor(white: 0, alpha: CGFloat((T - (total - 0.5)) / 0.5)).setFill(); NSRect(x: 0, y: 0, width: W, height: H).fill() }
@@ -429,6 +623,22 @@ func renderFrame(_ T: Double) {
 }
 
 // MARK: - Output
+
+if let tl = arg("--timeline") {
+    // scene starts + intro events in video time, for music.py
+    var j: [String: Any] = ["total": total, "scenes": scenes.map { ["start": $0.start, "end": $0.end, "kind": $0.special ?? "bar"] }]
+    j["impacts"] = boot.impacts.map { s3.start + $0 / bootSpeed }
+    j["glow"] = s3.start + boot.glowAt / bootSpeed
+    j["land"] = s3.start + boot.landAt / bootSpeed
+    j["clicks"] = editorScript.filter { $0.click != nil }.map { s9.start + $0.t }
+    try! JSONSerialization.data(withJSONObject: j, options: .prettyPrinted).write(to: URL(fileURLWithPath: tl))
+    exit(0)
+}
+if argv.contains("--scenes") {
+    for s in scenes { print(String(format: "%.2f %.2f %@ %@", s.start, s.end, s.special ?? "bar", s.captions.first?.1 ?? "")) }
+    exit(0)
+}
+
 
 if let t = onlyFrame {
     renderFrame(t)

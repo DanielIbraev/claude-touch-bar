@@ -1,21 +1,34 @@
 import AppKit
 import QuartzCore
 
-/// The 5-second startup animation: Clawd pops in, walks across the empty Touch Bar and
-/// "builds" each of your widgets as he passes, cheers, and hands over to the real bar.
-/// Runs once per launch (turn off with "bootAnimation": false).
+/// The startup intro. Clawd pops in wearing a hard hat, walks along *your* layout and hammers
+/// each widget into place (scaffold outline → pop-in with sparks), a glow sweeps the finished bar,
+/// then he tosses the hat and jumps into his seat in the Claude widget. If your layout has no
+/// Claude widget, he tips his hat and walks off the edge instead. ~5–6 s; tap to skip.
 final class BootWidget: Widget {
-    struct Slot { let rect: NSRect; let image: NSImage }
+    struct Slot { let rect: NSRect; let image: NSImage; let isHome: Bool; let homeX: CGFloat }
+    private enum Step { case pop, walk(from: CGFloat, to: CGFloat), hammer(slot: Int), glow, plop(from: CGFloat, to: CGFloat), leave(from: CGFloat) }
+    private struct Segment { let t0: Double; let t1: Double; let step: Step }
 
-    static let duration = 5.0
-    static var greeting = "Hi! Setting up your bar…"
+    static var greeting = "Let's build!"
+    private(set) var total = 5.5
+    /// Moments the hammer lands / the glow starts / Clawd lands (for syncing sound in the promo video).
+    private(set) var impacts: [Double] = []
+    private(set) var glowAt = 0.0
+    private(set) var landAt = 0.0
     private var slots: [Slot] = []
+    private var segments: [Segment] = []
+    private var built: [Int: Double] = [:]          // slot → time it finished
     private let clawd = Clawd()
     private var start = 0.0
     private var timer: Timer?
     var onFinish: (() -> Void)?
 
-    /// Snapshot the page's widgets (live data) at the positions the Touch Bar will put them.
+    static let p: CGFloat = 2.5
+    static let walkY: CGFloat = 5          // a little lower than normal so the hard hat fits
+    static let homeY: CGFloat = 2.5        // where Clawd sits inside the Claude widget
+
+    /// Snapshot the page's widgets (live data) at the positions the Touch Bar will put them, and plan the build.
     static func make(page: PageConfig, width: CGFloat, env: Env) -> BootWidget {
         let w = BootWidget(config: WidgetConfig(type: "boot", options: ["width": width]), env: env)
         var placed: [(Widget?, CGFloat)] = []
@@ -29,6 +42,7 @@ final class BootWidget: Widget {
         let flexCount = placed.filter { $0.0 == nil }.count
         let flex = flexCount > 0 ? max(0, (width - used) / CGFloat(flexCount)) : 0
         var x: CGFloat = 0
+        var foundHome = false
         let holder = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 30))
         for (v, vw) in placed {
             guard let v else { x += flex + gap; continue }
@@ -36,8 +50,9 @@ final class BootWidget: Widget {
             v.frame = NSRect(x: 0, y: 0, width: vw, height: 30)
             holder.addSubview(v)
             v.update(); v.animate(frame: 1)
-            // Clawd is the one doing the building — leave his seat empty until the real bar takes over
-            if v is ClaudeWidget || v is ClawdWidget { v.subviews.forEach { $0.isHidden = true } }
+            let isClawdSeat = v is ClaudeWidget || v is ClawdWidget
+            // Clawd is the one building — his seat stays empty until he jumps into it
+            if isClawdSeat { v.subviews.forEach { $0.isHidden = true } }
             v.subviews.forEach { $0.needsDisplay = true }
             let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(vw * 2), pixelsHigh: 60, bitsPerSample: 8, samplesPerPixel: 4,
                                        hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -45,99 +60,188 @@ final class BootWidget: Widget {
             v.cacheDisplay(in: v.bounds, to: rep)
             let img = NSImage(size: rep.size)
             img.addRepresentation(rep)
-            w.slots.append(Slot(rect: NSRect(x: x, y: 0, width: vw, height: 30), image: img))
+            // where Clawd's sprite sits inside his seat (must match ClawdView's layout exactly)
+            let seatX: CGFloat = v is ClaudeWidget ? 1 + ((50 - 19 * p) / 2 * 2).rounded() / 2
+                                                   : ((vw - 19 * p) / 2 * 2).rounded() / 2
+            let home = isClawdSeat && !foundHome
+            if home { foundHome = true }
+            w.slots.append(Slot(rect: NSRect(x: x, y: 0, width: vw, height: 30), image: img, isHome: home, homeX: x + seatX))
             v.removeFromSuperview()
             x += vw + gap
         }
+        w.plan(width: width)
         return w
+    }
+
+    /// Lay out the choreography. Time per widget shrinks when there are many, so it always stays snappy.
+    private var startX: CGFloat = 4
+
+    private func plan(width: CGFloat) {
+        var t = 0.0
+        // He starts at the far right and works his way left, building his own seat last,
+        // so the finish is a short hop home instead of a run across the whole bar.
+        startX = width - 52
+        var pos = startX
+        segments.append(Segment(t0: 0, t1: 0.55, step: .pop)); t = 0.55
+        let hammerTime = min(0.3, 2.6 / Double(max(1, slots.count)))
+        let speed: CGFloat = 900
+        let homeIndex = slots.firstIndex { $0.isHome }
+        var order = slots.indices.filter { $0 != homeIndex }.sorted { slots[$0].rect.minX > slots[$1].rect.minX }
+        if let h = homeIndex { order.append(h) }
+        for i in order {
+            let s = slots[i]
+            let target = max(4, min(width - 52, s.rect.midX - 47))   // stand so the hammer lands mid-widget
+            let walk = Double(abs(target - pos) / speed)
+            if walk > 0.02 { segments.append(Segment(t0: t, t1: t + walk, step: .walk(from: pos, to: target))); t += walk }
+            pos = target
+            segments.append(Segment(t0: t, t1: t + hammerTime, step: .hammer(slot: i)))
+            impacts += [t + hammerTime / 2 * 0.55, t + hammerTime / 2 * 1.55]
+            t += hammerTime
+            built[i] = t
+        }
+        glowAt = t
+        segments.append(Segment(t0: t, t1: t + 0.6, step: .glow)); t += 0.6
+        if let home = slots.first(where: { $0.isHome }) {
+            segments.append(Segment(t0: t, t1: t + 0.75, step: .plop(from: pos, to: home.homeX))); t += 0.75
+            landAt = t - 0.11
+        } else {
+            segments.append(Segment(t0: t, t1: t + 0.9, step: .leave(from: pos))); t += 0.9
+        }
+        total = t + 0.15
     }
 
     func run() {
         start = Clock.t()
         timer?.invalidate()
-        let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+        let tm = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.needsDisplay = true
-            if Clock.t() - self.start >= Self.duration {
+            if Clock.t() - self.start >= self.total {
                 self.timer?.invalidate()
                 self.onFinish?()
             }
         }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+        RunLoop.main.add(tm, forMode: .common)
+        timer = tm
     }
 
     override func tapped(at p: NSPoint) { timer?.invalidate(); onFinish?() }   // tap to skip
 
-    private func ease(_ x: Double) -> Double { x < 0.5 ? 2 * x * x : 1 - pow(-2 * x + 2, 2) / 2 }
-
     /// Elapsed time; previews drive it through the demo clock.
     var elapsed: Double { Clock.isDemo ? Clock.t() : Clock.t() - start }
+
+    private func ease(_ x: Double) -> Double { let c = min(1, max(0, x)); return c < 0.5 ? 2 * c * c : 1 - pow(-2 * c + 2, 2) / 2 }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let e = elapsed
-        let p: CGFloat = 2.5
-        let lastX = (slots.last?.rect.maxX ?? bounds.width) - 40
-        // Clawd's path: pop in (0–0.6s), walk (0.6–3.6s), cheer (3.6–4.4s), poof (4.4–5s)
-        let walk = min(1, max(0, (e - 0.6) / 3.0))
-        let walkerX = 8 + CGFloat(ease(walk)) * (lastX - 8)
-        let sensor = walkerX + 20
+        let p = Self.p
+        let seg = segments.last { $0.t0 <= e } ?? segments[0]
+        let k = min(1, max(0, (e - seg.t0) / max(0.001, seg.t1 - seg.t0)))
 
-        // widgets appear as Clawd reaches them
-        for s in slots {
-            let reached = sensor >= s.rect.minX + min(20, s.rect.width / 2)
-            let since = reached ? (e - reachTime(of: s, lastX: lastX)) : -1
-            guard since >= 0 else { continue }
-            let k = CGFloat(min(1, since / 0.35))
-            let scale = 0.82 + 0.18 * (1 - pow(1 - k, 3))
-            let w = s.rect.width * scale, h = 30 * scale
-            let r = NSRect(x: s.rect.midX - w / 2, y: 15 - h / 2 - (1 - k) * 4, width: w, height: h)
-            s.image.draw(in: r, from: .zero, operation: .sourceOver, fraction: k, respectFlipped: true, hints: nil)
-            if since < 0.45 { sparkles(ctx, around: s.rect, age: since) }
+        // --- widgets: scaffold, then pop in ---
+        for (i, s) in slots.enumerated() {
+            guard let done = built[i] else { continue }
+            let hammerStart = segments.first { if case .hammer(let j) = $0.step { return j == i }; return false }?.t0 ?? done
+            if e < hammerStart { continue }
+            let firstHit = hammerStart + (done - hammerStart) * 0.4
+            if e < done {
+                if e >= firstHit {   // dashed scaffold outline
+                    let path = NSBezierPath(roundedRect: s.rect.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
+                    path.setLineDash([3, 2.5], count: 2, phase: CGFloat(e * 20))
+                    path.lineWidth = 1.2
+                    Theme.accent.withAlphaComponent(0.8).setStroke()
+                    path.stroke()
+                }
+                continue
+            }
+            let a = CGFloat(min(1, (e - done) / 0.18))
+            let scale = 0.86 + 0.14 * (1 - pow(1 - a, 3))
+            let r = NSRect(x: s.rect.midX - s.rect.width * scale / 2, y: 15 - 15 * scale, width: s.rect.width * scale, height: 30 * scale)
+            s.image.draw(in: r, from: .zero, operation: .sourceOver, fraction: a, respectFlipped: true, hints: nil)
+            if e - done < 0.35 { sparks(ctx, at: NSPoint(x: s.rect.midX, y: 15), age: e - done, spread: min(40, s.rect.width / 2)) }
         }
 
-        // the walker
-        let fadeOut = e > 4.4 ? CGFloat(max(0, 1 - (e - 4.4) / 0.4)) : 1
-        guard fadeOut > 0 else { return }
-        if e < 0.6 { clawd.mood = .idle } else if e < 3.6 { clawd.mood = .working } else { clawd.mood = .happy }
-        let pop = CGFloat(min(1, e / 0.35))
+        // --- the finishing glow ---
+        if case .glow = seg.step {
+            let x = -120 + (bounds.width + 240) * CGFloat(ease(k))
+            ctx.saveGState()
+            ctx.setBlendMode(.plusLighter)
+            NSGradient(colors: [NSColor(white: 1, alpha: 0), Theme.accent.withAlphaComponent(0.45), NSColor(white: 1, alpha: 0.35),
+                                Theme.accent.withAlphaComponent(0.45), NSColor(white: 1, alpha: 0)])?
+                .draw(in: NSRect(x: x - 90, y: 0, width: 180, height: 30), angle: 0)
+            ctx.restoreGState()
+        }
+
+        // --- Clawd ---
+        clawd.hardHat = true
+        clawd.hammer = 0
+        clawd.lookOverride = nil
+        var origin = CGPoint(x: 4, y: Self.walkY)
+        var alpha: CGFloat = 1
+        var hatOff: (CGPoint, CGFloat)?
+        switch seg.step {
+        case .pop:
+            clawd.mood = .idle
+            let pop = CGFloat(min(1, e / 0.3))
+            origin = CGPoint(x: startX, y: Self.walkY - (1 - pop) * 12)
+            alpha = pop
+            if e > 0.1 {
+                drawText(Self.greeting, font: Theme.font(10.5, .semibold), color: Theme.cream.withAlphaComponent(CGFloat(min(1, (e - 0.1) / 0.2))),
+                         in: NSRect(x: startX - 166, y: 8.5, width: 160, height: 15), align: .right)
+            }
+        case .walk(let a, let b):
+            clawd.mood = .working
+            origin.x = a + (b - a) * CGFloat(k)
+            clawd.lookOverride = b > a ? 1 : -1
+        case .hammer:
+            clawd.mood = .idle
+            clawd.lookOverride = 1
+            let swing = (e - seg.t0) / ((seg.t1 - seg.t0) / 2)
+            clawd.hammer = swing.truncatingRemainder(dividingBy: 1) < 0.55 ? 1 : 2
+            origin.x = position(before: e)
+        case .glow:
+            clawd.mood = .happy
+            clawd.hammer = 1
+            origin.x = position(before: e)
+        case .plop(let a, let b):
+            clawd.mood = k < 0.85 ? .happy : .idle
+            clawd.hardHat = false
+            let kk = CGFloat(ease(k))
+            origin.x = a + (b - a) * kk
+            let arc = CGFloat(sin(Double.pi * min(1, k / 0.85))) * 4
+            origin.y = Self.walkY + (Self.homeY - Self.walkY) * kk - arc
+            if k > 0.85 { origin.y = Self.homeY + CGFloat(sin((k - 0.85) / 0.15 * .pi)) * 1.2 }   // little squash-bounce on landing
+            hatOff = (CGPoint(x: a + 10 * CGFloat(k), y: Self.walkY - 6 - 30 * CGFloat(k)), CGFloat(1 - k))
+        case .leave(let a):
+            clawd.mood = k < 0.35 ? .happy : .working
+            clawd.lookOverride = -1
+            origin.x = a - CGFloat(max(0, k - 0.35) / 0.65) * 80
+            alpha = CGFloat(min(1, (1 - k) / 0.25))
+        }
+        if let (hp, ha) = hatOff, ha > 0 { Clawd.drawHat(ctx, origin: hp, p: p, alpha: ha) }
         ctx.saveGState()
-        ctx.setAlpha(fadeOut)
-        let origin = CGPoint(x: walkerX, y: 2.5 + (1 - pop) * 10)
-        if pop < 1 {   // materialise: grow from a spark
-            ctx.translateBy(x: origin.x + 20, y: origin.y + 12.5)
-            ctx.scaleBy(x: pop, y: pop)
-            ctx.translateBy(x: -(origin.x + 20), y: -(origin.y + 12.5))
-        }
+        ctx.setAlpha(alpha)
         clawd.draw(ctx: ctx, origin: origin, p: p, t: Clock.t())
         ctx.restoreGState()
-        if e < 0.95 {
-            let a = CGFloat(min(1, max(0, (e - 0.2) / 0.25)) * min(1, max(0, (0.95 - e) / 0.2)))
-            drawText(Self.greeting, font: Theme.font(11, .semibold), color: Theme.cream.withAlphaComponent(a),
-                     in: NSRect(x: walkerX + 54, y: 8, width: 220, height: 15))
-        }
-        if e > 4.4 { sparkles(ctx, around: NSRect(x: walkerX, y: 0, width: 40, height: 30), age: e - 4.4) }
     }
 
-    private func reachTime(of s: Slot, lastX: CGFloat) -> Double {
-        // invert the walk to find when the sensor crossed this slot
-        let target = s.rect.minX + min(20, s.rect.width / 2) - 20
-        let frac = Double(max(0, min(1, (target - 8) / max(1, lastX - 8))))
-        var lo = 0.0, hi = 1.0
-        for _ in 0..<20 { let mid = (lo + hi) / 2; if ease(mid) < frac { lo = mid } else { hi = mid } }
-        return 0.6 + lo * 3.0
+    /// Where Clawd is standing at time e (end of the last walk).
+    private func position(before e: Double) -> CGFloat {
+        var x: CGFloat = startX
+        for s in segments where s.t0 <= e { if case .walk(_, let to) = s.step { x = to } }
+        return x
     }
 
-    private func sparkles(_ ctx: CGContext, around r: NSRect, age: Double) {
-        let a = CGFloat(max(0, 1 - age / 0.45))
-        let spots: [(CGFloat, CGFloat)] = [(0.15, 0.15), (0.85, 0.2), (0.5, 0.05), (0.9, 0.85), (0.1, 0.8)]
-        for (i, (fx, fy)) in spots.enumerated() {
-            let c = i % 2 == 0 ? Theme.amber : Theme.accent
-            ctx.setFillColor(c.withAlphaComponent(a).cgColor)
-            let x = r.minX + r.width * fx, y = r.minY + r.height * fy - CGFloat(age) * 10
-            ctx.fill(CGRect(x: x - 0.75, y: y - 2.25, width: 1.5, height: 4.5))
-            ctx.fill(CGRect(x: x - 2.25, y: y - 0.75, width: 4.5, height: 1.5))
+    private func sparks(_ ctx: CGContext, at c: NSPoint, age: Double, spread: CGFloat) {
+        let a = CGFloat(max(0, 1 - age / 0.35))
+        for i in 0..<6 {
+            let ang = Double(i) / 6 * 2 * .pi + 0.4
+            let d = CGFloat(age / 0.35) * spread * 0.7 + 4
+            let x = c.x + CGFloat(cos(ang)) * d, y = c.y + CGFloat(sin(ang)) * d * 0.45
+            ctx.setFillColor((i % 2 == 0 ? Theme.amber : Theme.accent).withAlphaComponent(a).cgColor)
+            ctx.fill(CGRect(x: x - 0.75, y: y - 2, width: 1.5, height: 4))
+            ctx.fill(CGRect(x: x - 2, y: y - 0.75, width: 4, height: 1.5))
         }
     }
 }

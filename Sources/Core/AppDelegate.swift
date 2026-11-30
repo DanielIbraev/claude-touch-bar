@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
 
         let ws = NSWorkspace.shared.notificationCenter
         ws.addObserver(self, selector: #selector(appActivated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(wake), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         for n in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
             ws.addObserver(self, selector: #selector(wake), name: n, object: nil)
         }
@@ -286,6 +287,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         TouchBarPrivate.present(touchBar, fullWidth: true, trayID: .claudeBarTray)
     }
 
+    /// After sleep / lid close / lock, macOS silently drops the Touch Bar we registered, and
+    /// re-presenting the old one does nothing. A brand-new NSTouchBar (same widgets, so timers and
+    /// state survive) plus a fresh control-strip registration always comes back.
+    @objc func presentFresh() {
+        guard hasTouchBar, !islandDemo else { return }
+        let bar = NSTouchBar()
+        bar.delegate = self
+        bar.defaultItemIdentifiers = pages[currentPage] ?? []
+        TouchBarPrivate.dismiss(touchBar)
+        touchBar = bar
+        if let trayItem {
+            TouchBarPrivate.removeTrayItem(trayItem)
+            TouchBarPrivate.addTrayItem(trayItem)
+            TouchBarPrivate.setControlStripPresence(trayItem.identifier, true)
+        }
+        TouchBarDisplay.reconnect()
+        failedPresents = 0
+        present()
+    }
+
     func minimize() {
         minimized = true
         minimizedFor = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -296,11 +317,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
 
     /// macOS takes the Touch Bar back after sleep, lock, or when TouchBarServer restarts.
     /// Every 2 s: if our bar isn't on screen and the user didn't ask to hide it, put it back.
+    private var failedPresents = 0
+
     private func watchdog() {
         guard hasTouchBar, !islandDemo else { return }
         guard !minimized else { return }
         let anyTouch = visibleWidgets.contains { $0.pressed }
-        if !touchBar.isVisible, !anyTouch, CACurrentMediaTime() - lastPresent > 1.5 { present() }
+        guard !anyTouch, CACurrentMediaTime() - lastPresent > 1.5 else { return }
+        if touchBar.isVisible { failedPresents = 0; return }
+        // first try the cheap way; if that didn't stick, rebuild from scratch
+        failedPresents += 1
+        if failedPresents >= 2 { presentFresh() } else { present() }
     }
 
     @objc private func appActivated(_ note: Notification) {
@@ -308,11 +335,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         if minimized { if app?.processIdentifier != minimizedFor { present() } } else { present() }
     }
 
+    private var wakePending = false
+
     @objc private func wake() {
-        for delay in [0.5, 2.0, 5.0] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                guard let self, !self.minimized else { return }
-                self.present()
+        guard !wakePending else { return }   // several wake/unlock notifications arrive together
+        wakePending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self else { return }
+            self.wakePending = false
+            if !self.minimized { self.presentFresh() }
+            // if the system wasn't ready yet, try once more (the watchdog keeps watching after that)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
+                guard let self, !self.minimized, !self.touchBar.isVisible else { return }
+                self.presentFresh()
             }
         }
     }
@@ -349,7 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         guard let s = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let url = URL(string: s) else { return }
         let cmd = url.host ?? ""
         switch cmd {
-        case "present": present()
+        case "present": presentFresh()
         case "reload": loadConfig(); schedule()
         case "page": showPage(url.pathComponents.dropFirst().first ?? "main"); present()
         case "app-keys": minimize()
@@ -376,7 +411,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
 
     private func setupTray() {
         let item = NSCustomTouchBarItem(identifier: .claudeBarTray)
-        let button = NSButton(image: Clawd.icon(height: 16), target: self, action: #selector(present))
+        let button = NSButton(image: Clawd.icon(height: 16), target: self, action: #selector(presentFresh))
         button.bezelColor = NSColor(white: 0.18, alpha: 1)
         item.view = button
         trayItem = item
@@ -394,7 +429,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             m.target = self
             menu.addItem(m)
         }
-        add("Show ClaudeBar on Touch Bar", #selector(present))
+        add("Show ClaudeBar on Touch Bar", #selector(presentFresh))
         add("Show App's Own Touch Bar Keys", #selector(menuMinimize))
         menu.addItem(.separator())
         add("Customize…", #selector(openCustomizer), ",")

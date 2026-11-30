@@ -6,10 +6,23 @@ import Foundation
 final class UsageMonitor {
     struct Bucket: Codable { var tokens: Int64 = 0; var prompts: Int = 0 }
 
+    struct Hit: Codable, Hashable { var at: Double; var resetsAt: Double; var kind: String }
+
     private struct Cache: Codable {
-        var version = 1
+        var version = 2
         var offsets: [String: UInt64] = [:]
         var hours: [String: Bucket] = [:]       // key = hours since 1970 (UTC)
+        var minutes: [String: Double] = [:]     // key = minutes since 1970 → cost-weighted tokens (for plan windows)
+        var hits: [Hit] = []                    // "usage limit reached" moments (calibrate the plan %)
+    }
+
+    /// One plan window (the 5-hour session or the week).
+    struct Window {
+        var pct: Double?          // nil = not enough history to estimate
+        var approx = true         // false when it came straight from Claude Code
+        var tokens: Double = 0
+        var reset: Date?
+        var active = false
     }
 
     struct Snapshot {
@@ -20,6 +33,8 @@ final class UsageMonitor {
         var todayHours = [Int64](repeating: 0, count: 24)
         var last5hHours = [Int64](repeating: 0, count: 5)
         var weekDays = [Int64](repeating: 0, count: 7)
+        var five = Window()
+        var seven = Window()
     }
 
     private var realSnapshot = Snapshot()
@@ -34,6 +49,8 @@ final class UsageMonitor {
         s.last5h = Bucket(tokens: s.last5hHours.reduce(0, +), prompts: 19)
         s.weekDays = [18, 24, 9, 31, 27, 12, 30].map { Int64($0) * 1_000_000 }
         s.week = Bucket(tokens: s.weekDays.reduce(0, +), prompts: 312)
+        s.five = Window(pct: 37, approx: false, tokens: 9e6, reset: Date().addingTimeInterval(2 * 3600 + 780), active: true)
+        s.seven = Window(pct: 58, approx: false, tokens: 6e7, reset: Date().addingTimeInterval(3 * 86_400), active: true)
         return s
     }()
     var onUpdate: (() -> Void)?
@@ -78,7 +95,7 @@ final class UsageMonitor {
 
     private func load() {
         guard let data = try? Data(contentsOf: cacheURL),
-              let c = try? JSONDecoder().decode(Cache.self, from: data), c.version == 1 else { return }
+              let c = try? JSONDecoder().decode(Cache.self, from: data), c.version == 2 else { return }
         cache = c
     }
 
@@ -91,7 +108,7 @@ final class UsageMonitor {
 
     private func scan() {
         let fm = FileManager.default
-        let cutoff = Date().addingTimeInterval(-8 * 86_400)
+        let cutoff = Date().addingTimeInterval(-32 * 86_400)   // a month of history calibrates the plan estimate
         let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
         guard let en = fm.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { return }
 
@@ -111,6 +128,9 @@ final class UsageMonitor {
         seenIDs = seenIDs.filter { alive.contains($0.key) }
         let minHour = Int(Date().timeIntervalSince1970 / 3600) - 9 * 24
         cache.hours = cache.hours.filter { (Int($0.key) ?? 0) >= minHour }
+        let minMinute = Int(Date().timeIntervalSince1970 / 60) - 33 * 1440
+        cache.minutes = cache.minutes.filter { (Int($0.key) ?? 0) >= minMinute }
+        cache.hits = Array(Set(cache.hits)).filter { $0.at > Date().timeIntervalSince1970 - 40 * 86_400 }.sorted { $0.at < $1.at }
     }
 
     /// Reads complete lines between `start` and `end`; returns the offset just past the last full line.
@@ -156,12 +176,14 @@ final class UsageMonitor {
     private static let patAssistant = Array("\"type\":\"assistant\"".utf8)
     private static let patUser = Array("\"type\":\"user\"".utf8)
     private static let patToolResult = Array("\"tool_result\"".utf8)
+    private static let patLimit = Array("\"rateLimitType\"".utf8)
 
     private func contains(_ line: UnsafeRawBufferPointer, _ pat: [UInt8]) -> Bool {
         pat.withUnsafeBytes { p in memmem(line.baseAddress, line.count, p.baseAddress, p.count) != nil }
     }
 
     private func handle(_ line: UnsafeRawBufferPointer, ids: inout Set<String>) {
+        if contains(line, Self.patLimit) { recordLimitHit(Data(bytes: line.baseAddress!, count: line.count)) }
         let isAssistant = contains(line, Self.patAssistant) && contains(line, Self.patUsage)
         let isPrompt = !isAssistant && line.count < 200_000 && contains(line, Self.patUser) && !contains(line, Self.patToolResult)
         guard isAssistant || isPrompt else { return }
@@ -184,6 +206,10 @@ final class UsageMonitor {
             func n(_ k: String) -> Int64 { (u[k] as? NSNumber)?.int64Value ?? 0 }
             let total = n("input_tokens") + n("output_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens")
             if total > 0 { cache.hours[hourKey, default: Bucket()].tokens += total }
+            // Plan limits track compute, not raw tokens: weight roughly like API pricing.
+            let weighted = Double(n("input_tokens")) + 1.25 * Double(n("cache_creation_input_tokens"))
+                + 0.1 * Double(n("cache_read_input_tokens")) + 5 * Double(n("output_tokens"))
+            if weighted > 0 { cache.minutes[String(Int(date.timeIntervalSince1970 / 60)), default: 0] += weighted }
         } else {
             guard (j["type"] as? String) == "user",
                   (j["isMeta"] as? Bool) != true,
@@ -201,11 +227,69 @@ final class UsageMonitor {
         }
     }
 
+    /// A "usage limit reached" line tells us exactly when the plan filled up (and when it resets).
+    private func recordLimitHit(_ data: Data) {
+        guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let ts = j["timestamp"] as? String, let at = (iso.date(from: ts) ?? isoPlain.date(from: ts))?.timeIntervalSince1970 else { return }
+        let info = ((j["apiErrorParams"] as? [String: Any])?["rate_limit_info"] as? [String: Any]) ?? (j["quotaLimits"] as? [String: Any])
+        guard let i = info, (i["status"] as? String) == "rejected",
+              let reset = (i["resetsAt"] as? NSNumber)?.doubleValue, let kind = i["rateLimitType"] as? String else { return }
+        cache.hits.append(Hit(at: at, resetsAt: reset, kind: kind))
+    }
+
+    /// Works out the current 5-hour window and week from local activity, and estimates how full
+    /// they are using the moments you actually hit your limit before.
+    private func planWindows(now: Date) -> (Window, Window) {
+        let mins = cache.minutes.compactMap { k, v in Int(k).map { ($0, v) } }.sorted { $0.0 < $1.0 }
+        func sum(_ a: Int, _ b: Int) -> Double { mins.reduce(0) { $1.0 >= a && $1.0 <= b ? $0 + $1.1 : $0 } }
+        func median(_ xs: [Double]) -> Double? { let s = xs.filter { $0 > 0 }.sorted(); return s.isEmpty ? nil : s[s.count / 2] }
+        let nowMin = Int(now.timeIntervalSince1970 / 60)
+
+        // 5-hour session: starts with your first message (Anthropic rounds to ~10 min), resets 5 hours later.
+        var five = Window()
+        var end: Int?
+        var start = 0
+        for (m, _) in mins where m > nowMin - 24 * 60 && m <= nowMin {
+            if end == nil || m >= end! { start = (m / 10) * 10; end = start + 300 }
+        }
+        if let e = end, nowMin < e {
+            five.active = true
+            five.tokens = sum(start, nowMin)
+            five.reset = Date(timeIntervalSince1970: Double(e) * 60)
+        }
+        let budget5 = median(cache.hits.filter { $0.kind == "five_hour" }.map { h in
+            let r = Int(h.resetsAt / 60); return sum(r - 300, Int(h.at / 60)) })
+        if let b = budget5 { five.pct = five.active ? five.tokens / b * 100 : 0 }
+
+        // Week: resets at the same weekly moment as your last weekly limit, if we've seen one.
+        var seven = Window()
+        let weekly = cache.hits.filter { $0.kind.hasPrefix("seven_day") }
+        if let anchor = weekly.last?.resetsAt {
+            var r = anchor
+            while r < now.timeIntervalSince1970 { r += 7 * 86_400 }
+            seven.reset = Date(timeIntervalSince1970: r)
+            seven.tokens = sum(Int((r - 7 * 86_400) / 60), nowMin)
+        } else {
+            seven.tokens = sum(nowMin - 7 * 1440, nowMin)
+        }
+        seven.active = seven.tokens > 0
+        let budget7 = median(weekly.map { h in let r = Int(h.resetsAt / 60); return sum(r - 7 * 1440, Int(h.at / 60)) })
+        if let b = budget7 { seven.pct = seven.tokens / b * 100 }
+        // Sanity: an estimate that says "full" while you clearly aren't blocked is wrong — show usage instead.
+        let blocked = { (kind: String, w: Window) in
+            self.cache.hits.contains { $0.kind.hasPrefix(kind) && $0.resetsAt > now.timeIntervalSince1970 }
+        }
+        if let p = five.pct, p >= 97, !blocked("five_hour", five) { five.pct = nil }
+        if let p = seven.pct, p >= 97 || p < 1, !blocked("seven_day", seven) { seven.pct = nil }
+        return (five, seven)
+    }
+
     // MARK: Snapshot
 
     private func makeSnapshot() -> Snapshot {
         var s = Snapshot()
         s.ready = true
+        (s.five, s.seven) = planWindows(now: Date())
         let cal = Calendar.current
         let now = Date()
         let startToday = cal.startOfDay(for: now)

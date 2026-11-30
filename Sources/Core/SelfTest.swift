@@ -166,7 +166,15 @@ enum SelfTest {
         check(FileManager.default.isExecutableFile(atPath: NSHomeDirectory() + "/.claudebar/hook.sh"), "hook script installed", warnOnly: true)
         let settings = (try? String(contentsOfFile: NSHomeDirectory() + "/.claude/settings.json")) ?? ""
         check(settings.contains(".claudebar/hook.sh"), "hooks registered in ~/.claude/settings.json", warnOnly: true)
-        check(cm.limits != nil, "plan limits captured (appear after a terminal claude session)", warnOnly: true)
+        let um = UsageMonitor()
+        let sem = DispatchSemaphore(value: 0)
+        um.onUpdate = { sem.signal() }
+        um.refresh()
+        while sem.wait(timeout: .now() + 0.1) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+        let f5 = um.snapshot.five
+        let tf = DateFormatter(); tf.dateFormat = "h:mm a"
+        check(um.snapshot.ready, "plan limits (local): 5-hour " + (f5.active ? "\(f5.pct.map { "≈\(Int($0))%" } ?? Fmt.tokens(Int64(f5.tokens))) · resets \(f5.reset.map { tf.string(from: $0) } ?? "?")" : "window not started"))
+        check(cm.limits != nil, "exact plan % from Claude Code's status line (only in terminal sessions)", warnOnly: true)
 
         print("Permissions")
         check(AXIsProcessTrusted(), "Accessibility (needed for Esc / F-keys / shortcuts / media keys)", warnOnly: true)

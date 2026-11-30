@@ -164,7 +164,10 @@ final class MediaMonitor {
     }
 
     private func apply(_ j: [String: Any]) {
-        guard let title = j["title"] as? String, !title.isEmpty else {
+        // Apps like Claude or Slack register a silent, paused "media session" with no artist or length — not music.
+        let silent = !((j["playing"] as? NSNumber)?.boolValue ?? false) && ((j["artist"] as? String) ?? "").isEmpty
+            && ((j["duration"] as? NSNumber)?.doubleValue ?? 0) == 0
+        guard let title = j["title"] as? String, !title.isEmpty, !silent else {
             if track != nil { track = nil; artwork = nil; onTrackChange?(nil) }
             return
         }

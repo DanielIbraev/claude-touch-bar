@@ -11,7 +11,7 @@ Free · open source · 100% local (no accounts, no API keys, no internet) · abo
 
 [Install](#install) · [Make it yours](#make-it-yours) · [Notch Macs](#no-touch-bar-the-notch-becomes-a-dynamic-island) · [Widgets](#all-48-widgets) · [Privacy](#private-by-design) · [FAQ](#faq) · [Website](https://danielibraev.github.io/claude-touch-bar/)
 
-**🎬 A Day with Clawd** (37s, sound on)
+**🎬 Watch it in 30 seconds** (sound on)
 
 </div>
 
@@ -19,10 +19,10 @@ https://github.com/user-attachments/assets/a5a04b90-4e98-4bc3-858f-cc6bd63796d1
 
 <div align="center">
 
-<sub>Rendered from the real app, with an original chiptune made in code. Download it (plus a 4:5 cut) from the [latest release](https://github.com/DanielIbraev/claude-touch-bar/releases/latest), or see how it's made in [`video/`](video/).</sub>
+<sub>Rendered frame by frame from the real app and its real editor, with an original chiptune made in code. Download it (plus a 4:5 cut) from the [latest release](https://github.com/DanielIbraev/claude-touch-bar/releases/latest), or see how it's made in [`video/`](video/).</sub>
 
-![When your Mac starts, Clawd walks across the Touch Bar and builds your widgets](docs/img/intro.gif)
-<br><sub>Every time your Mac starts, Clawd builds your bar (about 5 seconds; tap to skip).</sub>
+![When your Mac starts, Clawd puts on a hard hat and hammers your widgets into place](docs/img/intro.gif)
+<br><sub>Every time your Mac starts, Clawd puts on his hard hat and builds <i>your</i> layout: hammer, sparks, a little glow, then he hops into his seat (about 5 seconds; tap to skip).</sub>
 
 ![ClaudeBar on a MacBook Pro Touch Bar: Clawd working, then celebrating when Claude finishes](docs/img/claudebar.gif)
 
@@ -36,7 +36,7 @@ https://github.com/user-attachments/assets/a5a04b90-4e98-4bc3-858f-cc6bd63796d1
   - He waves a red **!** when Claude needs your OK.
   - He naps when things are quiet.
 - ✅ **Know the moment Claude is done.** The bar flashes green: `✓ Done · your task · 1m 27s`. Tap it to jump back.
-- 📊 **See your Claude plan limits** for the 5-hour and weekly windows. They count all of your Claude use, chats included.
+- 📊 **See your Claude plan limits all the time**: how full your 5-hour window is and when it resets, plus the week. The numbers are exact when Claude Code reports them, and otherwise worked out on your Mac from your own history (marked ≈).
 - 🎵 **Now playing, from any app:** YouTube Music, YouTube in your browser, Spotify, Apple Music, Podcasts. It's shown on a spinning record; swipe to skip.
 - ☀️ 🔊 **Brightness and volume work like they always did.** Tap for a big slider, or press and slide.
 - 🔋 **Battery that says what it's doing:** "⚡ Charging", "Plugged in" or "3h 12m left".
@@ -145,7 +145,16 @@ With the Terminal install, there's no warning: the installer checks the download
 No. It's free, and it only reads files Claude already keeps on your Mac.
 
 **My Touch Bar used to go dark after a minute.**
-Turn on **Keep Touch Bar on** in Customize. It stays lit while you use your Mac and still sleeps with your screen.
+Turn on **Keep Touch Bar on** in Customize. When macOS starts to dim it, ClaudeBar re-lights it within a quarter second. It still sleeps with your screen.
+
+**After closing the lid, my Touch Bar went back to normal.**
+Fixed in 1.4: after sleep, wake or unlock, ClaudeBar rebuilds its Touch Bar from scratch, because macOS drops the old one. Clicking **Show ClaudeBar** in the menu does the same.
+
+**How does it know my plan limits without going online?**
+1. Claude Code's terminal status line reports exact numbers; ClaudeBar uses them when they're fresh.
+2. Otherwise it reads your local transcripts: the 5-hour window starts with your first message and resets 5 hours later. The fill level is calibrated from the moments you actually hit your limit before.
+
+If there's no history yet, it shows usage and the reset time instead of a guess.
 
 **Does it work with Claude chat or only Claude Code?**
 Both. Plan limits and the "Ask Claude" button cover Claude as a whole. The live "working / done / needs you" status comes from Claude Code (terminal, VS Code, or the Claude app's Code tab).
@@ -189,7 +198,7 @@ open claudebar://intro         # replay the startup animation
 | Feature | Source |
 |---|---|
 | Claude status | `~/.claude/sessions/*.json`, plus a tiny hook for "needs your OK" |
-| Plan limits | Claude Code's statusline data |
+| Plan limits | Claude Code's statusline data when present; otherwise the 5-hour window and fill level worked out from your local transcripts and past limit events |
 | Usage | Your local transcripts |
 | Now playing | The system Now Playing feed, read by a small helper inside Apple's `/usr/bin/perl` (needed on macOS 15.4+) |
 | Full-width Touch Bar, brightness, dimming | Private macOS frameworks, the same ones MTMR and Pock use |
@@ -203,6 +212,7 @@ See [SECURITY.md](SECURITY.md).
 build/ClaudeBar.app/Contents/MacOS/ClaudeBar --selftest         # checks every widget & control, restores them
 build/ClaudeBar.app/Contents/MacOS/ClaudeBar --island-demo      # try the notch island on any Mac
 scripts/make-assets.sh                                          # regenerate these screenshots/GIFs
+video/make-video.sh                                             # re-render the promo video + soundtrack
 ```
 Writing a widget is one small Swift class. See [CONTRIBUTING.md](CONTRIBUTING.md).
 

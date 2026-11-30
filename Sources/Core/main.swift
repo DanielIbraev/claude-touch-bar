@@ -10,6 +10,20 @@ func value(_ flag: String) -> String? {
     return args[i + 1]
 }
 
+// Plan-limit estimate from local history: ClaudeBar --plan
+if args.contains("--plan") {
+    let u = UsageMonitor()
+    let done = DispatchSemaphore(value: 0)
+    u.onUpdate = { done.signal() }
+    u.refresh()
+    while done.wait(timeout: .now() + 0.1) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+    let f = DateFormatter(); f.dateFormat = "EEE h:mm a"
+    for (name, w) in [("5-hour", u.snapshot.five), ("week", u.snapshot.seven)] {
+        print("\(name): active=\(w.active) pct=\(w.pct.map { String(format: "%.0f%%", $0) } ?? "n/a") weighted=\(Fmt.tokens(Int64(w.tokens))) reset=\(w.reset.map { f.string(from: $0) } ?? "—")")
+    }
+    exit(0)
+}
+
 if args.contains("--selftest") {
     exit(SelfTest.run())
 }
@@ -126,12 +140,13 @@ if let dir = value("--render-boot") {
     Clock.demoTime = 0
     let env = Env()
     env.system.demo(0); env.network.demo(0); env.media.demo()
-    let cfg = try! AppConfig.parse(Data(AppConfig.defaultJSON.utf8))
+    let cfgData = value("--config").flatMap { try? Data(contentsOf: URL(fileURLWithPath: $0)) } ?? Data(AppConfig.defaultJSON.utf8)
+    let cfg = try! AppConfig.parse(cfgData)
     let boot = BootWidget.make(page: cfg.pages[0], width: 1004, env: env)
     boot.translatesAutoresizingMaskIntoConstraints = true
     boot.frame = NSRect(x: 0, y: 0, width: 1004, height: 30)
     let fps = Double(value("--fps") ?? "20")!
-    for i in 0..<Int(BootWidget.duration * fps) {
+    for i in 0..<Int(boot.total * fps) {
         Clock.demoTime = Double(i) / fps
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2008, pixelsHigh: 60, bitsPerSample: 8, samplesPerPixel: 4,
                                    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!

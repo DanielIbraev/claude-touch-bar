@@ -253,12 +253,11 @@ final class ClaudeUsageWidget: Widget {
         }()
 
         var x: CGFloat = 7
-        if let lim = env.claude.limits, let raw = (mode == .week ? lim.sevenDay : lim.fiveHour) {
-            let reset = mode == .week ? lim.sevenDayReset : lim.fiveHourReset
-            let stale = reset.map { $0 < Date() } ?? false
-            let pct = stale ? 0 : raw / 100
-            Ring.draw(center: NSPoint(x: x + 10.5, y: 15), radius: 9, value: pct, color: Theme.load(pct))
-            drawText(stale ? "–" : "\(Int(raw.rounded()))", font: Theme.mono(8, .bold), color: Theme.text,
+        let plan = Plan.status(env)
+        let win = mode == .week ? plan.week : plan.five
+        if let pct = win.pct {
+            Ring.draw(center: NSPoint(x: x + 10.5, y: 15), radius: 9, value: pct / 100, color: Theme.load(pct / 100))
+            drawText("\(Int(pct.rounded()))", font: Theme.mono(8, .bold), color: Theme.text,
                      in: NSRect(x: x, y: 9.5, width: 21, height: 11), align: .center)
             x += 26
         }
@@ -277,28 +276,46 @@ final class ClaudeUsageWidget: Widget {
 
 // MARK: - claude-limits
 
+/// Your Claude plan: exact numbers from Claude Code when it has reported them recently,
+/// otherwise worked out locally (the 5-hour window from your activity, the % calibrated
+/// from the times you actually hit your limit). Always shows something.
+enum Plan {
+    static func status(_ env: Env) -> (five: UsageMonitor.Window, week: UsageMonitor.Window) {
+        var f = env.usage.snapshot.five, w = env.usage.snapshot.seven
+        if let l = env.claude.limits, Date().timeIntervalSince(l.updated) < 6 * 3600 {
+            if let p = l.fiveHour, let r = l.fiveHourReset, r > Date() { f.pct = p; f.approx = false; f.reset = r; f.active = true }
+            if let p = l.sevenDay, let r = l.sevenDayReset, r > Date() { w.pct = p; w.approx = false; w.reset = r; w.active = true }
+        }
+        return (f, w)
+    }
+
+    /// "37%", "≈37%", or "1.2M" when there's no history to estimate from.
+    static func label(_ win: UsageMonitor.Window) -> String {
+        if let p = win.pct { return (win.approx ? "≈" : "") + "\(Int(p.rounded()))%" }
+        return win.active ? Fmt.tokens(Int64(win.tokens)) : "0%"
+    }
+}
+
 final class ClaudeLimitsWidget: Widget {
     override class var defaultWidth: CGFloat { 150 }
+    override func defaultTap(at p: NSPoint) { env.usage.refresh() }
 
     override func draw(_ dirtyRect: NSRect) {
         panel()
-        guard let lim = env.claude.limits else {
-            twoLine("Plan limits", "Appear after Claude Code runs")
-            return
-        }
-        row(y: 3, label: "5H", pct: lim.fiveHour, reset: lim.fiveHourReset)
-        row(y: 16, label: "7D", pct: lim.sevenDay, reset: lim.sevenDayReset)
+        let (five, week) = Plan.status(env)
+        row(y: 3, label: "5H", five, fresh: "fresh")
+        row(y: 16, label: "WK", week, fresh: "—")
     }
 
-    private func row(y: CGFloat, label: String, pct: Double?, reset: Date?) {
-        drawText(label, font: Theme.font(8, .bold), color: Theme.dim, in: NSRect(x: 7, y: y, width: 18, height: 11))
-        let stale = reset.map { $0 < Date() } ?? false
-        let v = stale ? 0 : (pct ?? 0) / 100
-        Bar.draw(NSRect(x: 25, y: y + 3.5, width: bounds.width - 92, height: 4), value: v, color: Theme.load(v))
-        var txt = pct.map { "\(Int(stale ? 0 : $0.rounded()))%" } ?? "–"
-        if let r = reset, !stale { txt += " " + Fmt.countdown(r.timeIntervalSinceNow) }
+    private func row(y: CGFloat, label: String, _ win: UsageMonitor.Window, fresh: String) {
+        drawText(label, font: Theme.font(8, .bold), color: Theme.dim, in: NSRect(x: 7, y: y, width: 20, height: 11))
+        let v = (win.pct ?? (win.active ? 0.05 : 0)) / 100
+        Bar.draw(NSRect(x: 25, y: y + 3.5, width: bounds.width - 100, height: 4), value: win.pct == nil ? 0 : v, color: Theme.load(v))
+        var txt = Plan.label(win)
+        if !win.active && win.pct == nil { txt = env.usage.snapshot.ready ? fresh : "…" }
+        if let r = win.reset, r > Date() { txt += " · " + Fmt.countdown(r.timeIntervalSinceNow) }
         drawText(txt, font: Theme.mono(8.5, .semibold), color: Theme.text,
-                 in: NSRect(x: bounds.width - 64, y: y - 0.5, width: 58, height: 12), align: .right)
+                 in: NSRect(x: bounds.width - 72, y: y - 0.5, width: 67, height: 12), align: .right)
     }
 }
 
