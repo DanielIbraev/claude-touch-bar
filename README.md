@@ -11,6 +11,16 @@ Free · open source · 100% local (no accounts, no API keys, no internet) · abo
 
 [Install](#install) · [Make it yours](#make-it-yours) · [Notch Macs](#no-touch-bar-the-notch-becomes-a-dynamic-island) · [Widgets](#all-48-widgets) · [Privacy](#private-by-design) · [FAQ](#faq) · [Website](https://danielibraev.github.io/claude-touch-bar/)
 
+**🎬 A Day with Clawd** (37s, sound on)
+
+</div>
+
+https://github.com/user-attachments/assets/a5a04b90-4e98-4bc3-858f-cc6bd63796d1
+
+<div align="center">
+
+<sub>Rendered from the real app, with an original chiptune made in code. Download it (plus a 4:5 cut) from the [latest release](https://github.com/DanielIbraev/claude-touch-bar/releases/latest), or see how it's made in [`video/`](video/).</sub>
+
 ![When your Mac starts, Clawd walks across the Touch Bar and builds your widgets](docs/img/intro.gif)
 <br><sub>Every time your Mac starts, Clawd builds your bar (about 5 seconds; tap to skip).</sub>
 
