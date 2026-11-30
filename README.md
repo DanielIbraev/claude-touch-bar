@@ -15,7 +15,7 @@ Free · open source · 100% local (no accounts, no API keys, no internet) · abo
 
 </div>
 
-https://github.com/user-attachments/assets/a5a04b90-4e98-4bc3-858f-cc6bd63796d1
+https://github.com/user-attachments/assets/8fe369e1-4729-4900-88a1-a01bbc2bdb3f
 
 <div align="center">
 
