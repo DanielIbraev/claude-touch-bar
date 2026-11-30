@@ -157,6 +157,7 @@ enum SelfTest {
         check(m.fits("clock") || m.used > 900, "space meter: \(Int(m.used)) of \(Int(m.capacity)) pt used")
         let fresh = EditableWidget(type: "now-playing")
         check(PreviewRenderer.image(fresh) != nil, "gallery previews render")
+        m.flush()                       // nothing left pending that could touch the real file later
         AppConfig.overrideURL = nil
         try? FileManager.default.removeItem(at: scratch)
 

@@ -366,12 +366,20 @@ final class CustomizerModel: ObservableObject {
         guard !loading else { return }
         objectWillChange.send()
         saveWork?.cancel()
-        let w = DispatchWorkItem { [weak self] in self?.save() }
+        let target = AppConfig.url      // a delayed save must land in the file it was made for
+        let w = DispatchWorkItem { [weak self] in self?.save(to: target) }
         saveWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: w)
     }
 
-    func save() {
+    /// Writes any change that's still waiting for its debounce right now.
+    func flush() {
+        guard let w = saveWork, !w.isCancelled else { return }
+        w.cancel()
+        save()
+    }
+
+    func save(to url: URL = AppConfig.url) {
         var root: [String: Any] = ["accent": accent, "escButton": escButton, "fps": Int(smooth),
                                    "keepAwake": keepAwake, "chime": chime, "bootAnimation": boot]
         root["pages"] = pages.filter { !$0.isIslandRow }.map { ["name": $0.name, "items": $0.items.map(\.json)] as [String: Any] }
@@ -381,7 +389,7 @@ final class CustomizerModel: ObservableObject {
         root["island"] = island
         guard let data = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) else { return }
         let header = "// ClaudeBar settings — made with Customize…  (every option: https://github.com/DanielIbraev/claude-touch-bar#customize)\n"
-        try? (header + String(decoding: data, as: UTF8.self) + "\n").write(to: AppConfig.url, atomically: true, encoding: .utf8)
+        try? (header + String(decoding: data, as: UTF8.self) + "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 }
 
