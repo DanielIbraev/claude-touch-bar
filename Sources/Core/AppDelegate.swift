@@ -126,13 +126,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         let bar = NSTouchBar()
         bar.delegate = self
         touchBar = bar
-        if pages[currentPage] == nil { currentPage = pageOrder.first ?? "main" }
+        if pages[currentPage] == nil || currentPage == Self.panelPage { currentPage = pageOrder.first ?? "main" }
         touchBar.defaultItemIdentifiers = pages[currentPage] ?? []
         if !minimized, lastPresent > 0 { present() }
     }
 
+    // MARK: Slider panels (tap brightness / volume)
+
+    private var returnPage = "main"
+    private static let panelPage = "__panel"
+
+    /// Full-width control panel, like tapping brightness/volume on the stock Control Strip.
+    /// Closes itself after 4 s without a touch.
+    func openPanel(_ kind: String) {
+        let escW: CGFloat = (config.escButton == "always" || (config.escButton == "auto" && Self.needsEsc)) ? 60 : 0
+        var items: [WidgetConfig] = [WidgetConfig(type: "page", options: ["target": "__back", "symbol": "xmark"])]
+        switch kind {
+        case "volume":
+            items += [WidgetConfig(type: "volume", options: ["width": 640 - escW]),
+                      WidgetConfig(type: "mute"),
+                      WidgetConfig(type: "output-device", options: ["width": 220])]
+        default:
+            var extra: [WidgetConfig] = [WidgetConfig(type: "night-shift", options: ["width": 96])]
+            var w: CGFloat = 860 - escW
+            if KeyboardLight.available {
+                extra.append(WidgetConfig(type: "keyboard-light", options: ["width": 180]))
+                w -= 188
+            }
+            items += [WidgetConfig(type: "brightness", options: ["width": w])] + extra
+        }
+        if currentPage != Self.panelPage { returnPage = currentPage }
+        var ids: [NSTouchBarItem.Identifier] = []
+        if escW > 0, let esc = Registry.make(WidgetConfig(type: "esc"), env: env) {
+            let id = NSTouchBarItem.Identifier("claudebar.__panel.esc")
+            widgets[id] = esc; ids.append(id)
+        }
+        for (i, c) in items.enumerated() {
+            guard let w = Registry.make(c, env: env) else { continue }
+            let id = NSTouchBarItem.Identifier("claudebar.__panel.\(kind).\(i).\(UUID().uuidString.prefix(6))")
+            widgets[id] = w
+            ids.append(id)
+        }
+        // drop widgets from a previous panel
+        for id in pages[Self.panelPage] ?? [] { widgets[id] = nil }
+        pages[Self.panelPage] = ids
+        env.lastTouch = Clock.t()
+        showPage(Self.panelPage)
+        if minimized { present() }
+    }
+
     func showPage(_ name: String) {
         var target = name
+        if name == "__back" { target = returnPage }
         if name == "next" || name == "prev" {
             let i = pageOrder.firstIndex(of: currentPage) ?? 0
             let n = pageOrder.count
@@ -199,6 +244,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     private func tick() {
         env.tick()
         visibleWidgets.forEach { $0.update() }
+        if currentPage == Self.panelPage, Clock.t() - env.lastTouch > 4, !visibleWidgets.contains(where: { $0.pressed }) {
+            showPage(returnPage)
+        }
         // hot-reload config.json
         let m = (try? FileManager.default.attributesOfItem(atPath: AppConfig.url.path))?[.modificationDate] as? Date
         if m != configMtime { loadConfig(); schedule(); notify("Config reloaded") }
@@ -226,6 +274,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         case "page": showPage(url.pathComponents.dropFirst().first ?? "main"); present()
         case "app-keys": minimize()
         case "config": openConfig()
+        case "panel": openPanel(url.pathComponents.dropFirst().first ?? "brightness"); present()
+        case "brightness", "volume":
+            if let v = url.pathComponents.dropFirst().first.flatMap(Float.init) {
+                let f = v > 1 ? v / 100 : v
+                if cmd == "brightness" { Brightness.set(f) } else { Volume.set(f) }
+            }
         case "hide-test": TouchBarPrivate.minimize(touchBar)   // simulate macOS stealing the bar (watchdog test)
         default: NSLog("ClaudeBar: unknown URL \(s)")
         }

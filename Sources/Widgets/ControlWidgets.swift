@@ -57,23 +57,31 @@ final class ButtonWidget: IconButtonWidget {
 
 // MARK: - Sliders
 
-/// Brightness / volume. "style": "slider" (drag to set) or "compact" (press and slide, like the stock Control Strip).
+/// Brightness / volume / keyboard light.
+///  • "style": "slider"  — drag anywhere to set; tap the icon for the alt action (mute).
+///  • "style": "compact" — like the stock Control Strip: TAP opens a full-width slider panel,
+///    press-and-slide adjusts in place, HOLD runs the alt action (mute / Night Shift).
 class SliderWidget: Widget {
     var value: Float = 0.5
     private var dragging = false
     private var moved = false
+    private var held = false
     private var startX: CGFloat = 0
     private var startValue: Float = 0
+    private var holdWork: DispatchWorkItem?
     var compact: Bool { config.string("style") == "compact" }
     override class var defaultWidth: CGFloat { 104 }
 
     // overrides
+    var panelKind: String? { nil }               // which panel a compact tap opens
     func read() -> Float? { nil }
     func write(_ v: Float) {}
     func symbol(for v: Float) -> String { "circle" }
+    var title: String { "" }
     var tint: NSColor { Theme.cream }
     var muted: Bool { false }
-    func iconTapped() {}
+    func altAction() {}                          // icon tap (slider) / hold (compact)
+    var altActive: Bool { false }
 
     required init(config: WidgetConfig, env: Env) {
         var c = config
@@ -87,32 +95,51 @@ class SliderWidget: Widget {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func update() {
-        guard !dragging, !Clock.isDemo, let v = read() else { return }
-        if abs(v - value) > 0.001 { value = v }
+        guard !dragging, !Clock.isDemo, let v = read() else { needsDisplay = true; return }
+        value = v
         needsDisplay = true
     }
 
+    // The base class's tap/swipe/hold detection is replaced by slider-specific handling.
     override func touchDown(_ p: NSPoint) {
-        startX = p.x; startValue = value; moved = false
-        if !compact, p.x > 26 { dragging = true; setAbsolute(p.x) }
+        startX = p.x; startValue = value; moved = false; held = false
+        if compact {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.pressed, !self.moved else { return }
+                self.held = true
+                self.altAction()
+                self.needsDisplay = true
+            }
+            holdWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+        } else if p.x > 28 {
+            dragging = true
+            setAbsolute(p.x)
+        }
     }
 
     override func touchMoved(_ p: NSPoint) {
-        if abs(p.x - startX) > 4 { moved = true; dragging = true }
+        if abs(p.x - startX) > 3 { moved = true; dragging = true; holdWork?.cancel() }
         guard dragging else { return }
-        if compact { set(startValue + Float((p.x - startX) / 140)) } else { setAbsolute(p.x) }
+        if compact { set(startValue + Float((p.x - startX) / 150)) } else { setAbsolute(p.x) }
     }
 
     override func touchUp(_ p: NSPoint?) {
-        if !moved, (compact || startX <= 26) { iconTapped() }
-        dragging = false
-        needsDisplay = true
+        holdWork?.cancel()
+        defer { dragging = false; needsDisplay = true }
+        guard p != nil, !moved, !held else { return }
+        if compact {
+            if let k = panelKind { env.app?.openPanel(k) }
+        } else if startX <= 28 {
+            altAction()
+        }
     }
 
     override func tapped(at p: NSPoint) {}
     override func swiped(_ dx: CGFloat) {}
+    override func longPressed() {}
 
-    private func setAbsolute(_ x: CGFloat) { set(Float((x - 6) / (bounds.width - 12))) }
+    private func setAbsolute(_ x: CGFloat) { set(Float((x - 28) / (bounds.width - 40))) }
     private func set(_ v: Float) {
         value = min(1, max(0, v))
         write(value)
@@ -125,49 +152,112 @@ class SliderWidget: Widget {
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(roundedRect: bounds, xRadius: 6.5, yRadius: 6.5).addClip()
         if compact {
-            // level bar along the bottom, full fill while sliding
             tint.withAlphaComponent(dragging ? 0.45 : 0).setFill()
             NSRect(x: 0, y: 0, width: bounds.width * CGFloat(shown), height: 30).fill()
             tint.setFill()
             NSRect(x: 0, y: 27.5, width: bounds.width * CGFloat(shown), height: 2.5).fill()
         } else {
-            tint.withAlphaComponent(dragging ? 0.55 : 0.32).setFill()
-            NSRect(x: 0, y: 0, width: bounds.width * CGFloat(shown), height: 30).fill()
-            if shown > 0.01 { tint.setFill(); NSRect(x: bounds.width * CGFloat(shown) - 1.5, y: 0, width: 1.5, height: 30).fill() }
+            let track = NSRect(x: 28, y: 0, width: bounds.width - 40, height: 30)
+            tint.withAlphaComponent(dragging ? 0.5 : 0.3).setFill()
+            NSRect(x: 0, y: 0, width: track.minX + track.width * CGFloat(shown), height: 30).fill()
+            if shown > 0.005 {
+                tint.setFill()
+                NSRect(x: track.minX + track.width * CGFloat(shown) - 1.5, y: 0, width: 2, height: 30).fill()
+            }
         }
         NSGraphicsContext.restoreGraphicsState()
 
         let sym = symbol(for: muted ? 0 : value)
+        let iconColor = muted ? Theme.dim : (altActive ? Theme.amber : Theme.text)
+        let pct = muted ? "mute" : "\(Int((value * 100).rounded()))%"
         if compact {
             if dragging {
-                drawText("\(Int((value * 100).rounded()))", font: Theme.mono(12, .bold), color: Theme.text,
-                         in: NSRect(x: 0, y: 6.5, width: bounds.width, height: 16), align: .center)
+                drawText(pct, font: Theme.mono(11.5, .bold), color: Theme.text, in: NSRect(x: 0, y: 7, width: bounds.width, height: 16), align: .center)
             } else {
-                icon(sym, size: 13, color: muted ? Theme.dim : Theme.text, at: NSPoint(x: bounds.midX, y: 14))
+                icon(sym, size: 13, color: iconColor, at: NSPoint(x: bounds.midX, y: 14))
             }
         } else {
-            icon(sym, size: 12, color: muted ? Theme.dim : Theme.text, at: NSPoint(x: 16, y: 15))
-            drawText(muted ? "mute" : "\(Int((value * 100).rounded()))", font: Theme.mono(9.5, .semibold),
-                     color: dragging ? Theme.text : Theme.dim, in: NSRect(x: bounds.width - 40, y: 8.5, width: 33, height: 13), align: .right)
+            icon(sym, size: 12, color: iconColor, at: NSPoint(x: 15, y: 15))
+            let wide = bounds.width > 240
+            if wide, !title.isEmpty {
+                drawText(title, font: Theme.font(10, .semibold), color: Theme.dim, in: NSRect(x: 32, y: 8.5, width: 120, height: 14))
+            }
+            drawText(pct, font: Theme.mono(wide ? 11 : 9.5, .semibold), color: dragging || wide ? Theme.text : Theme.dim,
+                     in: NSRect(x: bounds.width - 48, y: wide ? 8 : 8.5, width: 41, height: 15), align: .right)
         }
     }
 }
 
 final class BrightnessWidget: SliderWidget {
+    override var panelKind: String? { "brightness" }
+    override var title: String { "Brightness" }
     override func read() -> Float? { Clock.isDemo ? 0.7 : Brightness.get() }
-    override func write(_ v: Float) { Brightness.set(max(0.02, v)) }
+    override func write(_ v: Float) { Brightness.set(max(0.01, v)) }
     override func symbol(for v: Float) -> String { v < 0.35 ? "sun.min.fill" : "sun.max.fill" }
     override var tint: NSColor { Theme.amber }
+    override func altAction() { if NightShift.available { NightShift.set(!NightShift.isOn) } }
+    override var altActive: Bool { !Clock.isDemo && NightShift.isOn }
 }
 
 final class VolumeWidget: SliderWidget {
+    override var panelKind: String? { "volume" }
+    override var title: String { "Volume" }
     override func read() -> Float? { Clock.isDemo ? 0.45 : Volume.get() }
     override func write(_ v: Float) { Volume.set(v) }
     override var muted: Bool { !Clock.isDemo && Volume.isMuted }
-    override func iconTapped() { Volume.setMuted(!Volume.isMuted); needsDisplay = true }
+    override func altAction() { Volume.setMuted(!Volume.isMuted); needsDisplay = true }
     override func symbol(for v: Float) -> String {
         if v < 0.01 { return "speaker.slash.fill" }
         return v < 0.34 ? "speaker.wave.1.fill" : (v < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill")
+    }
+}
+
+final class KeyboardLightWidget: SliderWidget {
+    override var title: String { "Keyboard" }
+    override func read() -> Float? { Clock.isDemo ? 0.4 : KeyboardLight.get() }
+    override func write(_ v: Float) { KeyboardLight.set(v) }
+    override func symbol(for v: Float) -> String { v < 0.01 ? "light.min" : "light.max" }
+    override var tint: NSColor { Theme.blue }
+    override func altAction() { KeyboardLight.set(value > 0.01 ? 0 : 0.5); update() }
+}
+
+/// Tap toggles Night Shift (warmer screen colors).
+final class NightShiftWidget: IconButtonWidget {
+    override class var defaultWidth: CGFloat { 92 }
+    override var defaultSymbol: String { "moon.circle.fill" }
+    override var defaultLabel: String? { "Night" }
+    override var isActive: Bool { !Clock.isDemo && NightShift.isOn }
+    override var activeColor: NSColor { Theme.amber }
+    override func defaultTap(at p: NSPoint) { NightShift.set(!NightShift.isOn) }
+}
+
+/// Shows the current sound output; tap cycles through outputs (speakers, headphones, AirPods, displays…).
+final class OutputDeviceWidget: Widget {
+    override class var defaultWidth: CGFloat { 160 }
+    private var name = "Speakers"
+    private var count = 1
+
+    override func update() {
+        if Clock.isDemo { name = "AirPods Pro"; count = 3; needsDisplay = true; return }
+        if let cur = AudioDevices.current { name = AudioDevices.name(cur) }
+        count = AudioDevices.outputs.count
+        needsDisplay = true
+    }
+
+    override func defaultTap(at p: NSPoint) {
+        let outs = AudioDevices.outputs
+        guard outs.count > 1 else { return }
+        let i = outs.firstIndex { $0.id == AudioDevices.current } ?? -1
+        AudioDevices.setCurrent(outs[(i + 1) % outs.count].id)
+        update()
+    }
+
+    override func defaultHold() { Actions.perform("url:x-apple.systempreferences:com.apple.Sound-Settings.extension", env: env) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        panel()
+        icon(AudioDevices.symbol(for: name), size: 13, color: Theme.text, at: NSPoint(x: 17, y: 15))
+        twoLine(name, count > 1 ? "TAP TO SWITCH · \(count)" : "OUTPUT", x: 32)
     }
 }
 
@@ -190,12 +280,17 @@ final class MicMuteWidget: IconButtonWidget {
     override func defaultTap(at p: NSPoint) { Volume.setMicMuted(!Volume.micMuted) }
 }
 
+/// Tap: stay awake until turned off. Hold: stay awake for 1 hour (shows the countdown).
 final class CaffeinateWidget: IconButtonWidget {
     override class var defaultWidth: CGFloat { 78 }
     override var defaultSymbol: String { "cup.and.saucer.fill" }
-    override var defaultLabel: String? { "Awake" }
+    override var defaultLabel: String? {
+        if let until = env.caffeine.until, env.caffeine.isOn { return Fmt.countdown(until.timeIntervalSinceNow) }
+        return "Awake"
+    }
     override var isActive: Bool { env.caffeine.isOn }
     override func defaultTap(at p: NSPoint) { env.caffeine.toggle() }
+    override func defaultHold() { env.caffeine.start(for: (config.number("holdMinutes") ?? 60) * 60); needsDisplay = true }
 }
 
 final class DarkModeWidget: IconButtonWidget {
@@ -242,6 +337,13 @@ class KeyWidget: IconButtonWidget {
     override var defaultLabel: String? { config.string("symbol") == nil && config.string("emoji") == nil ? keys : nil }
     override var customImage: NSImage? { config.string("symbol") == nil && config.string("emoji") == nil ? NSImage(size: .zero) : nil }
     override func defaultTap(at p: NSPoint) { Keyboard.press(combo: keys) }
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if !Clock.isDemo, !AXIsProcessTrusted() { // needs Accessibility to send keys
+            Theme.amber.setFill()
+            NSBezierPath(ovalIn: NSRect(x: bounds.width - 7, y: 3, width: 4, height: 4)).fill()
+        }
+    }
 }
 
 final class EscWidget: KeyWidget {
@@ -257,11 +359,20 @@ final class FKeysWidget: Widget {
     private func index(_ p: NSPoint) -> Int { min(count - 1, max(0, Int(p.x / (bounds.width / CGFloat(count))))) }
     override func touchDown(_ p: NSPoint) { down = index(p); needsDisplay = true }
     override func touchUp(_ p: NSPoint?) { down = nil; needsDisplay = true }
-    override func tapped(at p: NSPoint) { Keyboard.press(combo: "f\(index(p) + 1)") }
+    override func tapped(at p: NSPoint) {
+        if !AXIsProcessTrusted() { Keyboard.ensureTrusted(); return }
+        Keyboard.press(combo: "f\(index(p) + 1)")
+    }
     override func swiped(_ dx: CGFloat) {}
 
     override func draw(_ dirtyRect: NSRect) {
         let w = bounds.width / CGFloat(count)
+        if !Clock.isDemo, !AXIsProcessTrusted() {
+            panel()
+            drawText("F-keys need Accessibility: tap to allow", font: Theme.font(11, .semibold), color: Theme.amber,
+                     in: NSRect(x: 0, y: 8, width: bounds.width, height: 15), align: .center)
+            return
+        }
         for i in 0..<count {
             let r = NSRect(x: CGFloat(i) * w + 2, y: 0, width: w - 4, height: 30)
             panel(r, color: down == i ? Theme.panelHi : Theme.panel)
@@ -313,7 +424,11 @@ final class AppWidget: Widget {
 
     override func draw(_ dirtyRect: NSRect) {
         if pressed { panel() }
-        if let appIcon { image(appIcon, in: NSRect(x: bounds.midX - 12, y: 3, width: 24, height: 24)) }
+        if let appIcon { image(appIcon, in: NSRect(x: bounds.midX - 12, y: 2, width: 24, height: 24)) }
+        if let path = appURL?.path, NSWorkspace.shared.runningApplications.contains(where: { $0.bundleURL?.path == path }) {
+            Theme.text.setFill()
+            NSBezierPath(ovalIn: NSRect(x: bounds.midX - 1.3, y: 27, width: 2.6, height: 2.6)).fill()
+        }
         else { drawText("?", font: Theme.font(12, .bold), color: Theme.dim, in: bounds.insetBy(dx: 0, dy: 7), align: .center) }
     }
 }

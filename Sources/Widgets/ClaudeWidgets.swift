@@ -147,7 +147,6 @@ final class ClaudeUsageWidget: Widget {
         case "week": mode = .week
         default: break
         }
-        env.usage.onUpdate = { [weak self] in self?.needsDisplay = true }
     }
 
     override func defaultTap(at p: NSPoint) {

@@ -1,6 +1,14 @@
 // Pages used to render the README gallery (ClaudeBar --render-preview docs/img --config docs/showcase.json)
 {
   "pages": [
+    { "name": "panel-brightness", "items": [
+      { "type": "page", "target": "__back", "symbol": "xmark" }, { "type": "brightness", "width": 672 },
+      { "type": "night-shift", "width": 96 }, { "type": "keyboard-light", "width": 180 }
+    ]},
+    { "name": "panel-volume", "items": [
+      { "type": "page", "target": "__back", "symbol": "xmark" }, { "type": "volume", "width": 640 },
+      "mute", { "type": "output-device", "width": 220 }
+    ]},
     { "name": "gallery-media", "items": [
       { "type": "now-playing", "width": 230 }, "visualizer", "media-controls",
       "claude-avatar", "claude-sessions", "claude-limits", "spacer", "mute"

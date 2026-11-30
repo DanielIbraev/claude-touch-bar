@@ -67,6 +67,7 @@ class Widget: NSView {
     override func touchesBegan(with event: NSEvent) {
         guard let t = event.touches(matching: .began, in: self).first else { return }
         let p = t.location(in: self)
+        env.lastTouch = Clock.t()
         pressed = true
         touchStart = p
         longPressFired = false
@@ -83,6 +84,7 @@ class Widget: NSView {
     override func touchesMoved(with event: NSEvent) {
         guard let t = event.touches(matching: .moved, in: self).first else { return }
         let p = t.location(in: self)
+        env.lastTouch = Clock.t()
         if abs(p.x - touchStart.x) > 10 { longPressWork?.cancel() }
         touchMoved(p)
     }
@@ -90,6 +92,7 @@ class Widget: NSView {
     override func touchesEnded(with event: NSEvent) {
         guard let t = event.touches(matching: .ended, in: self).first else { return }
         let p = t.location(in: self)
+        env.lastTouch = Clock.t()
         pressed = false
         longPressWork?.cancel()
         touchUp(p)
@@ -180,8 +183,11 @@ enum Registry {
         ("stopwatch", StopwatchWidget.self, "Tap start/stop, hold reset"),
         ("calendar", CalendarWidget.self, "Your next calendar event with countdown"),
         // Controls
-        ("brightness", BrightnessWidget.self, "Display brightness slider (style: slider | compact)"),
-        ("volume", VolumeWidget.self, "Volume slider, tap icon to mute (style: slider | compact)"),
+        ("brightness", BrightnessWidget.self, "Brightness. Compact: tap opens a full slider, slide to adjust, hold for Night Shift"),
+        ("volume", VolumeWidget.self, "Volume. Compact: tap opens a full slider + output switcher, slide to adjust, hold to mute"),
+        ("keyboard-light", KeyboardLightWidget.self, "Keyboard backlight slider (style: slider | compact)"),
+        ("night-shift", NightShiftWidget.self, "Toggle Night Shift (warmer screen at night)"),
+        ("output-device", OutputDeviceWidget.self, "Current sound output — tap to switch speakers / headphones / AirPods"),
         ("mute", MuteWidget.self, "Mute toggle"),
         ("mic-mute", MicMuteWidget.self, "Microphone mute toggle — great for calls"),
         ("caffeinate", CaffeinateWidget.self, "Keep the Mac awake"),

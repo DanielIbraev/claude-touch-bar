@@ -155,7 +155,7 @@ struct AppConfig {
           "name": "tools",
           "items": [
             "page:main",
-            "caffeinate", "dark-mode", "mic-mute", "screenshot", "lock",
+            "caffeinate", "dark-mode", "night-shift", "mic-mute", "screenshot", "lock",
             "claude-new", "app-keys", "page:system",
             "spacer",
             { "type": "brightness", "width": 100 },

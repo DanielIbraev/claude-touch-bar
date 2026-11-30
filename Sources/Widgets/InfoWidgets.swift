@@ -33,8 +33,30 @@ class GaugeWidget: Widget {
 }
 
 final class CPUWidget: GaugeWidget {
-    override var label: String { "CPU" }
+    override var label: String { topProcess.map { $0.uppercased() } ?? "CPU" }
     override var value: Double { env.system.cpu }
+    private var topProcess: String?
+    private var lastCheck = -100.0
+
+    /// Shows the busiest process under the percentage (refreshed every 5 s).
+    override func update() {
+        super.update()
+        guard config.bool("topProcess") != false, Clock.t() - lastCheck > 5 else { return }
+        lastCheck = Clock.t()
+        if Clock.isDemo { topProcess = "Xcode"; return }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/ps")
+            p.arguments = ["-Aceo", "pcpu=,comm=", "-r"]
+            let pipe = Pipe(); p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
+            try? p.run()
+            let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            p.waitUntilExit()
+            let first = out.split(separator: "\n").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+            let name = first.split(separator: " ", maxSplits: 1).dropFirst().first.map(String.init)
+            DispatchQueue.main.async { self?.topProcess = name }
+        }
+    }
 }
 
 final class MemoryWidget: GaugeWidget {
@@ -56,8 +78,41 @@ final class CPUGraphWidget: Widget {
 
 final class NetworkWidget: Widget {
     override class var defaultWidth: CGFloat { 104 }
+    private var showIP = false
+
+    /// Tap toggles between speeds and your local IP; hold copies the IP.
+    override func defaultTap(at p: NSPoint) { showIP.toggle(); needsDisplay = true }
+    override func defaultHold() {
+        guard let ip = Self.localIP else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(ip, forType: .string)
+    }
+
+    static var localIP: String? {
+        if Clock.isDemo { return "192.168.1.42" }
+        var ifap: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifap) == 0, let first = ifap else { return nil }
+        defer { freeifaddrs(ifap) }
+        var p: UnsafeMutablePointer<ifaddrs>? = first
+        while let cur = p {
+            let f = cur.pointee
+            let name = String(cString: f.ifa_name)
+            if let a = f.ifa_addr, a.pointee.sa_family == UInt8(AF_INET), name.hasPrefix("en") {
+                var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                getnameinfo(a, socklen_t(a.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+                return String(cString: host)
+            }
+            p = f.ifa_next
+        }
+        return nil
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         panel()
+        if showIP {
+            twoLine(Self.localIP ?? "offline", "LOCAL IP · HOLD TO COPY")
+            return
+        }
         let n = env.network
         icon("arrow.down", size: 8, color: Theme.green, at: NSPoint(x: 11, y: 9))
         icon("arrow.up", size: 8, color: Theme.accent, at: NSPoint(x: 11, y: 21.5))
@@ -81,6 +136,7 @@ final class DiskWidget: GaugeWidget {
 
 final class BatteryWidget: Widget {
     override class var defaultWidth: CGFloat { 86 }
+    override func defaultTap(at p: NSPoint) { Actions.perform("url:x-apple.systempreferences:com.apple.Battery-Settings.extension", env: env) }
     override var wantsAnimation: Bool { env.system.charging }
     override func animate(frame: Int) { if frame % 3 == 0 { needsDisplay = true } }
 
@@ -150,11 +206,16 @@ final class ClockWidget: Widget {
         return f
     }()
     private let dayFmt: DateFormatter = { let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("EEE d"); return f }()
+    private var seconds = false
     override func defaultTap(at p: NSPoint) { SystemActions.openApp("/System/Applications/Calendar.app") }
+    /// Hold to show seconds.
+    override func defaultHold() { seconds.toggle(); needsDisplay = true }
     override func draw(_ dirtyRect: NSRect) {
         panel()
         let now = Clock.date()
-        drawText(timeFmt.string(from: now), font: Theme.mono(13, .semibold), color: Theme.text, in: NSRect(x: 7, y: 1.2, width: bounds.width - 12, height: 17))
+        var time = timeFmt.string(from: now)
+        if seconds { time += String(format: ":%02d", Calendar.current.component(.second, from: now)) }
+        drawText(time, font: Theme.mono(13, .semibold), color: Theme.text, in: NSRect(x: 7, y: 1.2, width: bounds.width - 12, height: 17))
         drawText(dayFmt.string(from: now), font: Theme.font(8.5, .medium), color: Theme.dim, in: NSRect(x: 7, y: 16.5, width: 44, height: 12))
         if config.bool("battery") != false, let pct = env.system.battery {
             let c: NSColor = env.system.charging || env.system.onAC ? Theme.green : (pct <= 20 ? Theme.red : Theme.dim)
@@ -204,6 +265,7 @@ final class PomodoroWidget: Widget {
     private var remaining: Double = 0
     private var lastT = Clock.t()
     private var total: Double { (config.number("minutes") ?? 25) * 60 }
+    private var doneAt: Double?
 
     override func setup() { remaining = total }
     override func animate(frame: Int) {
@@ -212,14 +274,20 @@ final class PomodoroWidget: Widget {
         remaining -= dt
         if remaining <= 0 {
             running = false; remaining = total
+            doneAt = Clock.t()
             NSSound(named: "Glass")?.play()
             env.app?.notify("Pomodoro done 🍅")
         }
         if frame % 10 == 0 { needsDisplay = true }
     }
-    override func defaultTap(at p: NSPoint) { running.toggle(); lastT = Clock.t(); needsDisplay = true }
-    override func defaultHold() { running = false; remaining = total; needsDisplay = true }
+    override func defaultTap(at p: NSPoint) { doneAt = nil; running.toggle(); lastT = Clock.t(); needsDisplay = true }
+    override func defaultHold() { doneAt = nil; running = false; remaining = total; needsDisplay = true }
     override func draw(_ dirtyRect: NSRect) {
+        if let d = doneAt, Clock.t() - d < 15 {
+            panel(color: Theme.green.withAlphaComponent(0.35))
+            twoLine("Done! 🎉", "TAP FOR ANOTHER", topColor: Theme.green)
+            return
+        }
         panel()
         let shown = Clock.isDemo ? total * 0.62 : remaining
         Ring.draw(center: NSPoint(x: 17, y: 15), radius: 9.5, value: 1 - shown / total, color: Theme.red)
@@ -270,7 +338,10 @@ final class CalendarWidget: Widget {
     }
 
     override func update() { if Clock.t() - lastFetch > 60 { fetch() }; needsDisplay = true }
-    override func defaultTap(at p: NSPoint) { SystemActions.openApp("/System/Applications/Calendar.app") }
+    override func defaultTap(at p: NSPoint) {
+        if granted || Clock.isDemo { SystemActions.openApp("/System/Applications/Calendar.app") }
+        else { Actions.perform("url:x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars", env: env) }
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         panel()
@@ -320,8 +391,12 @@ final class ScriptWidget: Widget {
             p.standardOutput = pipe
             p.standardError = FileHandle.nullDevice
             try? p.run()
+            // never let a stuck command freeze the widget
+            let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+            DispatchQueue.global().asyncAfter(deadline: .now() + (self?.config.number("timeout") ?? 10), execute: killer)
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             p.waitUntilExit()
+            killer.cancel()
             let out = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             let apply = { self?.output = out.isEmpty ? "—" : out; self?.running = false; self?.needsDisplay = true }
             if Clock.isDemo { apply() } else { DispatchQueue.main.async(execute: apply) }
@@ -364,7 +439,7 @@ final class WeatherWidget: Widget {
 
     override func update() {
         if Clock.isDemo { temp = 72; code = 1; place = "SAN FRANCISCO"; return }
-        if Clock.t() - lastFetch > 900 { fetch() }
+        if Clock.t() - lastFetch > (temp == nil ? 60 : 900) { fetch() }
         needsDisplay = true
     }
 
@@ -440,7 +515,7 @@ final class CryptoWidget: Widget {
         if Clock.isDemo {
             history = (0..<30).map { (i: Int) -> Double in let x = Double(i); return 97_000.0 + 900.0 * sin(x / 4.0) + x * 40.0 }; price = history.last; return
         }
-        if Clock.t() - lastFetch > 60 { fetch() }
+        if Clock.t() - lastFetch > (price == nil ? 20 : 60) { fetch() }
         needsDisplay = true
     }
 

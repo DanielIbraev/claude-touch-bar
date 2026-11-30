@@ -19,6 +19,7 @@ enum Clock {
 /// so unused features cost nothing.
 final class Env {
     weak var app: AppDelegate?
+    var lastTouch = 0.0
     private var pollers: [(Double, () -> Void)] = []   // (interval, fn)
     private var lastPoll: [Int: Double] = [:]
 

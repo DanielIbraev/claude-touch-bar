@@ -24,6 +24,8 @@ final class MediaMonitor {
     }
 
     private(set) var track: Track?
+    /// Set when macOS blocked us from asking the player (Automation permission denied).
+    private(set) var needsPermission: String?
     private(set) var artwork: NSImage?
     private(set) var trackChangedAt = Clock.t()
     private var artworkKey = ""
@@ -50,9 +52,11 @@ final class MediaMonitor {
         busy = true
         queue.async { [weak self] in
             let result = Self.query(player)
+            let denied = Self.lastError.contains("-1743") || Self.lastError.lowercased().contains("not allowed")
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busy = false
+                self.needsPermission = denied ? player : nil
                 if let result, result != self.track { self.trackChangedAt = Clock.t() }
                 self.track = result
                 if let t = result { self.loadArtwork(for: t) }
@@ -63,6 +67,7 @@ final class MediaMonitor {
     // MARK: Controls
 
     func playPause() {
+        if track == nil, runningPlayer == nil { Self.openPreferredPlayer(nil); return }
         if !Keyboard.media(.playPause) { tell("playpause") }
         nudge { $0.playing.toggle() }
     }
@@ -117,19 +122,36 @@ final class MediaMonitor {
                      position: num(f[4]), duration: num(f[5]), player: player, artworkURL: f[6])
     }
 
+    private(set) static var lastError = ""
+
     @discardableResult
     static func osascript(_ source: String) -> String? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         p.arguments = ["-e", source]
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = FileHandle.nullDevice
+        let out = Pipe(), err = Pipe()
+        p.standardOutput = out
+        p.standardError = err
         do { try p.run() } catch { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        let errData = err.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
+        lastError = String(decoding: errData, as: UTF8.self)
         guard p.terminationStatus == 0 else { return nil }
         return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Opens Spotify if installed, else Music (used when tapping an idle now-playing widget).
+    static func openPreferredPlayer(_ preferred: String?) {
+        let ws = NSWorkspace.shared
+        let order = (preferred.map { [$0] } ?? []) + ["com.spotify.client", "com.apple.Music"]
+        for b in order {
+            let id = b == "Spotify" ? "com.spotify.client" : (b == "Music" ? "com.apple.Music" : b)
+            if let url = ws.urlForApplication(withBundleIdentifier: id) {
+                ws.openApplication(at: url, configuration: .init())
+                return
+            }
+        }
     }
 
     private func loadArtwork(for t: Track) {

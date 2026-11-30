@@ -18,9 +18,18 @@ final class NowPlayingWidget: Widget {
         if animating || frame % 15 == 0 { needsDisplay = true }
     }
 
-    override func defaultTap(at p: NSPoint) { env.media.playPause() }
+    override func defaultTap(at p: NSPoint) {
+        if env.media.needsPermission != nil {
+            Actions.perform("url:x-apple.systempreferences:com.apple.preference.security?Privacy_Automation", env: env)
+        } else if env.media.track == nil {
+            MediaMonitor.openPreferredPlayer(config.string("player"))
+        } else {
+            env.media.playPause()
+        }
+    }
     override func defaultHold() {
         if let p = env.media.track?.player { SystemActions.run("/usr/bin/open", ["-a", p]) }
+        else { MediaMonitor.openPreferredPlayer(config.string("player")) }
     }
     override func swiped(_ dx: CGFloat) {
         if dx < 0 { env.media.next(); swipeFlash = ("forward.fill", Clock.t()) }
@@ -34,8 +43,12 @@ final class NowPlayingWidget: Widget {
         let disc = NSRect(x: 4, y: 2, width: 26, height: 26)
         drawVinyl(ctx, disc, playing: env.media.track?.playing == true)
 
+        if let player = env.media.needsPermission {
+            twoLine("Allow access", "Settings › Privacy › Automation › \(player)", x: 36, topColor: Theme.amber)
+            return
+        }
         guard let track = env.media.track else {
-            twoLine("Nothing playing", "Spotify · Music", x: 36)
+            twoLine("Nothing playing", "tap to open your player", x: 36)
             return
         }
 

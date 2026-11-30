@@ -254,15 +254,24 @@ enum SystemActions {
 /// Keeps the Mac awake while on (wraps /usr/bin/caffeinate).
 final class Caffeine {
     private var process: Process?
+    private(set) var until: Date?
     var isOn: Bool { process?.isRunning == true }
 
     func toggle() {
-        if isOn { stop() } else { process = SystemActions.run("/usr/bin/caffeinate", ["-di"]) }
+        if isOn { stop() } else { until = nil; process = SystemActions.run("/usr/bin/caffeinate", ["-di"]) }
+    }
+
+    /// Keep awake for `seconds`, then stop on its own.
+    func start(for seconds: Double) {
+        stop()
+        until = Date().addingTimeInterval(seconds)
+        process = SystemActions.run("/usr/bin/caffeinate", ["-di", "-t", "\(Int(seconds))"])
     }
 
     func stop() {
         process?.terminate()
         process = nil
+        until = nil
     }
 }
 
@@ -324,5 +333,127 @@ enum Keyboard {
                 .cgEvent?.post(tap: .cghidEventTap)
         }
         return true
+    }
+}
+
+// MARK: - Night Shift (CoreBrightness, private)
+
+enum NightShift {
+    private static let client: NSObject? = {
+        _ = dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_LAZY)
+        guard let cls = NSClassFromString("CBBlueLightClient") as? NSObject.Type else { return nil }
+        return cls.init()
+    }()
+
+    static var available: Bool { client != nil }
+
+    /// Status struct starts with BOOL active, BOOL enabled, …
+    static var isOn: Bool {
+        guard let c = client else { return false }
+        let sel = NSSelectorFromString("getBlueLightStatus:")
+        guard let m = class_getInstanceMethod(type(of: c), sel) else { return false }
+        typealias Fn = @convention(c) (AnyObject, Selector, UnsafeMutableRawPointer) -> ObjCBool
+        let buf = UnsafeMutableRawPointer.allocate(byteCount: 128, alignment: 8)
+        defer { buf.deallocate() }
+        buf.initializeMemory(as: UInt8.self, repeating: 0, count: 128)
+        guard unsafeBitCast(method_getImplementation(m), to: Fn.self)(c, sel, buf).boolValue else { return false }
+        return buf.load(fromByteOffset: 1, as: UInt8.self) != 0
+    }
+
+    static func set(_ on: Bool) {
+        guard let c = client else { return }
+        let sel = NSSelectorFromString("setEnabled:")
+        guard let m = class_getInstanceMethod(type(of: c), sel) else { return }
+        typealias Fn = @convention(c) (AnyObject, Selector, ObjCBool) -> ObjCBool
+        _ = unsafeBitCast(method_getImplementation(m), to: Fn.self)(c, sel, ObjCBool(on))
+    }
+}
+
+// MARK: - Keyboard backlight (CoreBrightness, private)
+
+enum KeyboardLight {
+    private static let client: NSObject? = {
+        _ = dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_LAZY)
+        guard let cls = NSClassFromString("KeyboardBrightnessClient") as? NSObject.Type else { return nil }
+        return cls.init()
+    }()
+
+    private static var keyboardID: UInt64? {
+        guard let c = client, c.responds(to: NSSelectorFromString("copyKeyboardBacklightIDs")),
+              let ids = c.perform(NSSelectorFromString("copyKeyboardBacklightIDs"))?.takeRetainedValue() as? [NSNumber] else { return nil }
+        return ids.first?.uint64Value
+    }
+
+    static var available: Bool { keyboardID != nil }
+
+    static func get() -> Float? {
+        guard let c = client, let id = keyboardID else { return nil }
+        let sel = NSSelectorFromString("brightnessForKeyboard:")
+        guard let m = class_getInstanceMethod(type(of: c), sel) else { return nil }
+        typealias Fn = @convention(c) (AnyObject, Selector, UInt64) -> Float
+        return unsafeBitCast(method_getImplementation(m), to: Fn.self)(c, sel, id)
+    }
+
+    static func set(_ v: Float) {
+        guard let c = client, let id = keyboardID else { return }
+        let sel = NSSelectorFromString("setBrightness:forKeyboard:")
+        guard let m = class_getInstanceMethod(type(of: c), sel) else { return }
+        typealias Fn = @convention(c) (AnyObject, Selector, Float, UInt64) -> ObjCBool
+        _ = unsafeBitCast(method_getImplementation(m), to: Fn.self)(c, sel, min(1, max(0, v)), id)
+    }
+}
+
+// MARK: - Output devices (switch speakers / headphones / AirPods)
+
+enum AudioDevices {
+    struct Device { let id: AudioDeviceID; let name: String }
+
+    static var outputs: [Device] {
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size) == noErr else { return [] }
+        var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &ids) == noErr else { return [] }
+        return ids.compactMap { id in
+            var sAddr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams, mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+            var sSize: UInt32 = 0
+            guard AudioObjectGetPropertyDataSize(id, &sAddr, 0, nil, &sSize) == noErr, sSize > 0 else { return nil }
+            return Device(id: id, name: name(id))
+        }
+    }
+
+    static func name(_ id: AudioDeviceID) -> String {
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioObjectPropertyName, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var name: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &name) == noErr, let n = name?.takeRetainedValue() else { return "Output" }
+        return n as String
+    }
+
+    static var current: AudioDeviceID? {
+        var id = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &id) == noErr, id != 0 else { return nil }
+        return id
+    }
+
+    static func setCurrent(_ id: AudioDeviceID) {
+        var dev = id
+        for sel in [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultSystemOutputDevice] {
+            var addr = AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, UInt32(MemoryLayout<AudioDeviceID>.size), &dev)
+        }
+    }
+
+    static func symbol(for name: String) -> String {
+        let n = name.lowercased()
+        if n.contains("airpods max") { return "airpodsmax" }
+        if n.contains("airpods pro") { return "airpodspro" }
+        if n.contains("airpods") { return "airpods" }
+        if n.contains("headphone") || n.contains("beats") || n.contains("buds") { return "headphones" }
+        if n.contains("display") || n.contains("hdmi") || n.contains("tv") { return "tv" }
+        if n.contains("macbook") || n.contains("built-in") || n.contains("internal") { return "laptopcomputer" }
+        return "hifispeaker.fill"
     }
 }
