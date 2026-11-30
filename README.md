@@ -11,11 +11,11 @@ Free · open source · 100% local (no accounts, no API keys, no internet) · abo
 
 [Install](#install) · [Make it yours](#make-it-yours) · [Tap to expand](#tap-anything-to-expand-it) · [Notch Macs](#no-touch-bar-the-notch-becomes-a-dynamic-island) · [Widgets](#all-48-widgets) · [Privacy](#private-by-design) · [FAQ](#faq) · [Website](https://danielibraev.github.io/claude-touch-bar/)
 
-**🎬 Watch it in 30 seconds** (sound on)
+**🎬 Watch it in 35 seconds** (sound on, with voice-over)
 
 </div>
 
-https://github.com/user-attachments/assets/8fe369e1-4729-4900-88a1-a01bbc2bdb3f
+https://github.com/user-attachments/assets/e4319b53-79d1-43ce-bb33-0e0e851cca44
 
 <div align="center">
 
