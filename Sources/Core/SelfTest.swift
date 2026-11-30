@@ -28,7 +28,6 @@ enum SelfTest {
             let env = Env()
             var opts: [String: Any] = [:]
             if w.name == "script" { opts["command"] = "echo ok" }
-            if w.name == "weather" { opts["location"] = "Paris" }
             if w.name == "app" { opts["app"] = "com.apple.finder" }
             if w.name == "page" { opts["target"] = "tools" }
             if w.name == "spacer" { opts["width"] = 20 }
@@ -131,6 +130,35 @@ enum SelfTest {
             check(img.representations.first != nil && sz.width > 100, "island renders \(st) (\(Int(sz.width))×\(Int(sz.height)))")
         }
         Clock.demoTime = nil
+
+        print("Customize window (on a scratch copy of your settings)")
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("claudebar-selftest.json")
+        try? FileManager.default.removeItem(at: scratch)
+        try? FileManager.default.copyItem(at: AppConfig.url, to: scratch)
+        AppConfig.overrideURL = scratch
+        let m = CustomizerModel()
+        check(!m.pages.isEmpty, "loads your pages (\(m.pages.filter { !$0.isIslandRow }.map(\.title).joined(separator: ", ")))")
+        m.applyPreset(Presets.all.first { $0.name == "Minimal" }!.items)
+        let before = m.pages[m.pageIndex!].items.count
+        m.add("pomodoro")
+        check(m.pages[m.pageIndex!].items.count == before + 1, "adding a widget works")
+        let pom = m.pages[m.pageIndex!].items.first { $0.type == "pomodoro" }!
+        m.setOption(pom.id, "minutes", "45")
+        m.setOption(m.pages[m.pageIndex!].items.first { $0.type == "claude" }!.id, "size", "0.8")
+        m.remove(m.pages[m.pageIndex!].items.first { $0.type == "clock" }!.id)
+        m.save()
+        let saved = (try? AppConfig.parse(Data(contentsOf: scratch)))?.pages.first { $0.name == "main" }?.items ?? []
+        check(saved.contains { $0.type == "pomodoro" && $0.number("minutes") == 45 }, "options save (focus timer 45 min)")
+        check(!saved.contains { $0.type == "clock" }, "removing a widget saves")
+        check(saved.first { $0.type == "claude" }?.number("width") == 228, "size choice saves (Claude status small = 228 pt)")
+        m.undo(); m.save()
+        let undone = (try? AppConfig.parse(Data(contentsOf: scratch)))?.pages.first { $0.name == "main" }?.items ?? []
+        check(undone.contains { $0.type == "clock" }, "undo restores the removed widget")
+        check(m.fits("clock") || m.used > 900, "space meter: \(Int(m.used)) of \(Int(m.capacity)) pt used")
+        let fresh = EditableWidget(type: "now-playing")
+        check(PreviewRenderer.image(fresh) != nil, "gallery previews render")
+        AppConfig.overrideURL = nil
+        try? FileManager.default.removeItem(at: scratch)
 
         print("Claude")
         let cm = ClaudeMonitor(); cm.poll()

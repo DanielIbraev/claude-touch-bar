@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ClaudeBar: Claude on your MacBook Touch Bar or notch (Dynamic Island) — free & open source</title>
-<meta name="description" content="ClaudeBar turns your MacBook Pro Touch Bar into a Claude Code dashboard: an animated 8-bit Clawd, live prompt status and done alerts, token usage, plan limits, now playing, system stats and 50 customizable widgets. Free and open source.">
+<meta name="description" content="ClaudeBar turns your MacBook Pro Touch Bar into a Claude Code dashboard: an animated 8-bit Clawd, live prompt status and done alerts, token usage, plan limits, now playing, system stats and 48 customizable widgets. Free and open source.">
 <meta name="keywords" content="Touch Bar, MacBook Pro Touch Bar customization, Claude Code, Claude, Anthropic, Clawd, Touch Bar app, MTMR alternative, BetterTouchTool alternative, Pock alternative, Touch Bar widgets, macOS">
 <link rel="canonical" href="https://danielibraev.github.io/claude-touch-bar/">
 <link rel="icon" href="img/icon.png">
 <meta property="og:type" content="website">
 <meta property="og:title" content="ClaudeBar: Claude Code on your MacBook Pro Touch Bar">
-<meta property="og:description" content="An 8-bit Clawd that walks while Claude works and cheers when your prompt is done, plus usage, plan limits, music and 50 widgets.">
+<meta property="og:description" content="An 8-bit Clawd that walks while Claude works and cheers when your prompt is done, plus usage, plan limits, music and 48 widgets.">
 <meta property="og:url" content="https://danielibraev.github.io/claude-touch-bar/">
 <meta property="og:image" content="https://raw.githubusercontent.com/DanielIbraev/claude-touch-bar/main/docs/img/main.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="ClaudeBar: Claude Code on your MacBook Pro Touch Bar">
-<meta name="twitter:description" content="Pixel Clawd, live Claude Code status, usage, plan limits, now playing and 50 widgets. Free and open source.">
+<meta name="twitter:description" content="Pixel Clawd, live Claude Code status, usage, plan limits, now playing and 48 widgets. Free and open source.">
 <meta name="twitter:image" content="https://raw.githubusercontent.com/DanielIbraev/claude-touch-bar/main/docs/img/main.png">
 <script type="application/ld+json">
 {
@@ -63,7 +63,7 @@
   <header>
     <img class="icon" src="img/icon.png" alt="ClaudeBar icon: 8-bit Clawd">
     <h1>Claude Code, on your <span>Touch Bar</span></h1>
-    <p class="lede">ClaudeBar turns the MacBook Pro Touch Bar into a live Claude Code dashboard. An 8-bit Clawd walks while Claude works, cheers when your prompt is done and waves when it needs you. You also get usage, plan limits, music and 50 widgets you can arrange however you like.</p>
+    <p class="lede">ClaudeBar turns the MacBook Pro Touch Bar into a live Claude Code dashboard. An 8-bit Clawd walks while Claude works, cheers when your prompt is done and waves when it needs you. You also get usage, plan limits, music and 48 widgets you can arrange however you like.</p>
     <div class="install">
       <code id="cmd">curl -fsSL https://raw.githubusercontent.com/DanielIbraev/claude-touch-bar/main/install.sh | bash</code>
       <button onclick="navigator.clipboard.writeText(document.getElementById('cmd').textContent);this.textContent='Copied'">Copy</button>
@@ -73,6 +73,7 @@
       <a href="https://github.com/DanielIbraev/claude-touch-bar/releases/latest">Download</a>
       <a href="https://github.com/DanielIbraev/claude-touch-bar#widgets">All widgets</a>
     </div>
+    <img class="bar" src="img/intro.gif" alt="When your Mac starts, Clawd walks across the Touch Bar and builds your widgets">
     <img class="bar" src="img/claudebar.gif" alt="Animated ClaudeBar Touch Bar: Clawd working, celebrating a finished prompt, then asking for permission">
   </header>
 
@@ -86,7 +87,7 @@
       <div class="card"><h3>Now playing, any app</h3><p>YouTube Music, YouTube in any browser, Spotify, Apple Music, Podcasts: a spinning vinyl with album art and swipe-to-skip.</p></div>
       <div class="card"><h3>No Touch Bar? Dynamic Island</h3><p>On notch MacBooks it lives around the notch: Clawd in the wings, drops down when Claude finishes, expands on hover.</p></div>
       <div class="card"><h3>Visual customizer</h3><p>Add, drag and configure widgets with a live preview. No config files required.</p></div>
-      <div class="card"><h3>50 widgets, one config file</h3><p>CPU, battery, network, weather, pomodoro, calendar, crypto, F-keys, shell scripts, custom buttons. Edit, save, and it updates instantly.</p></div>
+      <div class="card"><h3>48 widgets</h3><p>Music, battery, brightness, focus timer, world clock, calendar, CPU, Wi-Fi, F-keys and more. Drag them around in seconds.</p></div>
     </div>
   </section>
 
@@ -95,9 +96,10 @@
     <img src="img/main.png" alt="Main page: Clawd, Claude status, token usage, now playing, CPU and memory, clock, brightness, volume">
     <img src="img/tools.png" alt="Tools page: keep awake, dark mode, mic mute, screenshot, lock, new Claude session, app keys">
     <img src="img/system.png" alt="System page: CPU graph, memory, network speed, disk, battery, uptime, world clock">
+    <img src="img/customize.png" alt="The Customize window: drag widgets, starter looks, widget gallery">
     <img src="img/island.png" alt="ClaudeBar Dynamic Island around the MacBook notch: collapsed, done, now playing, expanded">
     <img src="img/music.gif" alt="Now playing widget with spinning vinyl and equalizer">
-    <img src="img/gallery-focus.png" alt="Pomodoro, stopwatch, calendar, weather, crypto, date and world clock widgets">
+    <img src="img/gallery-focus.png" alt="Focus timer, stopwatch, calendar, battery, date, world clock and uptime widgets">
     <img src="img/gallery-custom.png" alt="App launchers, custom buttons, shell script widget, keyboard shortcut key, Wi-Fi and network widgets">
   </section>
 
@@ -107,7 +109,7 @@
       <div class="card"><h3>Which Macs?</h3><p>Any MacBook Pro with a Touch Bar (2016–2022, Intel or Apple Silicon) on macOS 12 or later.</p></div>
       <div class="card"><h3>MTMR / BetterTouchTool alternative?</h3><p>Yes: free, open source, JSON-configured and widget-based, with deep Claude Code integration.</p></div>
       <div class="card"><h3>Getting the stock Touch Bar back</h3><p>Quit from the menu bar Clawd. Run uninstall.sh to remove everything.</p></div>
-      <div class="card"><h3>Privacy</h3><p>Everything runs locally. Network calls happen only if you add the weather or crypto widgets.</p></div>
+      <div class="card"><h3>Privacy</h3><p>100% local. No internet, no API keys, no accounts, no cost.</p></div>
     </div>
   </section>
 

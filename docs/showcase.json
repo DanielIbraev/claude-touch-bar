@@ -14,8 +14,8 @@
       "claude-avatar", "claude-sessions", "claude-limits", "spacer", "mute"
     ]},
     { "name": "gallery-focus", "items": [
-      "pomodoro", "stopwatch", "calendar", { "type": "weather", "location": "San Francisco" },
-      { "type": "crypto", "symbol": "BTC" }, "date", { "type": "world-clock", "timezone": "Asia/Tokyo", "label": "Tokyo" }
+      "pomodoro", "stopwatch", "calendar", "battery", "date",
+      { "type": "world-clock", "timezone": "Asia/Tokyo", "label": "Tokyo" }, "uptime"
     ]},
     { "name": "gallery-custom", "items": [
       { "type": "app", "app": "com.apple.Safari" }, { "type": "app", "app": "com.apple.Terminal" }, { "type": "app", "app": "com.apple.finder" },

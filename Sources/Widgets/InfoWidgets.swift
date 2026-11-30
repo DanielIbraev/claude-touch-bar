@@ -138,34 +138,41 @@ final class DiskWidget: GaugeWidget {
     override func defaultTap(at p: NSPoint) { SystemActions.openApp("/System/Applications/Utilities/Disk Utility.app") }
 }
 
+/// Says plainly what the battery is doing: "Charging", "Plugged in", "3h 12m left" or "Low".
 final class BatteryWidget: Widget {
     override class var defaultWidth: CGFloat { 100 }
     override func defaultTap(at p: NSPoint) { Actions.perform("url:x-apple.systempreferences:com.apple.Battery-Settings.extension", env: env) }
-    override var wantsAnimation: Bool { env.system.charging }
-    override func animate(frame: Int) { if frame % 3 == 0 { needsDisplay = true } }
+
+    static func status(_ s: SystemMonitor) -> (String, NSColor) {
+        guard let pct = s.battery else { return ("Power adapter", Theme.dim) }
+        if s.charging { return ("Charging", Theme.green) }
+        if s.onAC { return (pct >= 95 ? "Fully charged" : "Plugged in", Theme.green) }
+        if pct <= 15 { return ("Low battery", Theme.red) }
+        if let m = s.minutesLeft { return (Fmt.countdown(Double(m * 60)) + " left", Theme.dim) }
+        return ("On battery", Theme.dim)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         panel()
         let s = env.system
-        guard let pct = s.battery else { twoLine("AC", "no battery"); return }
+        guard let pct = s.battery else { twoLine("AC", "Power adapter"); return }
+        let (label, color) = Self.status(s)
         let b = NSRect(x: 7, y: 9, width: 22, height: 12)
         let body = NSBezierPath(roundedRect: b, xRadius: 3, yRadius: 3)
         body.lineWidth = 1.2
-        Theme.dim.setStroke(); body.stroke()
+        (s.charging || s.onAC ? Theme.green : Theme.dim).setStroke(); body.stroke()
         Theme.dim.setFill()
         NSBezierPath(roundedRect: NSRect(x: b.maxX + 1, y: b.midY - 2, width: 1.8, height: 4), xRadius: 0.8, yRadius: 0.8).fill()
-        var level = CGFloat(pct) / 100
-        let color: NSColor = s.charging || s.onAC ? Theme.green : (pct <= 20 ? Theme.red : Theme.text)
-        if s.charging {   // a little "filling up" wave
-            let ph = CGFloat(Clock.t().truncatingRemainder(dividingBy: 1.6) / 1.6)
-            level = min(1, level + (1 - level) * ph * 0.6)
-        }
-        color.setFill()
-        NSBezierPath(roundedRect: NSRect(x: b.minX + 2, y: b.minY + 2, width: max(1, (b.width - 4) * level), height: b.height - 4),
+        let fill: NSColor = s.charging || s.onAC ? Theme.green : (pct <= 15 ? Theme.red : Theme.text)
+        fill.setFill()
+        NSBezierPath(roundedRect: NSRect(x: b.minX + 2, y: b.minY + 2, width: max(1.5, (b.width - 4) * CGFloat(pct) / 100), height: b.height - 4),
                      xRadius: 1.5, yRadius: 1.5).fill()
-        if s.charging { icon("bolt.fill", size: 8, color: Theme.ink, at: NSPoint(x: b.midX, y: b.midY), weight: .black) }
-        let sub = s.minutesLeft.map { (s.charging ? "full in " : "") + Fmt.countdown(Double($0 * 60)) + (s.charging ? "" : " left") } ?? (s.onAC ? "on power" : "battery")
-        twoLine("\(pct)%", sub, x: 36)
+        if s.charging {
+            icon("bolt.fill", size: 9, color: .white, at: NSPoint(x: b.midX, y: b.midY), weight: .heavy)
+        }
+        drawText("\(pct)%", font: Theme.mono(12, .semibold), color: Theme.text, in: NSRect(x: 36, y: 2, width: bounds.width - 40, height: 16))
+        drawText((s.charging ? "⚡︎ " : "") + label, font: Theme.font(8.5, .semibold), color: color,
+                 in: NSRect(x: 36, y: 16.5, width: bounds.width - 40, height: 12))
     }
 }
 
@@ -200,7 +207,7 @@ final class WiFiWidget: Widget {
 // MARK: - Time
 
 final class ClockWidget: Widget {
-    override class var defaultWidth: CGFloat { 74 }
+    override class var defaultWidth: CGFloat { 82 }
     private lazy var timeFmt: DateFormatter = {
         let f = DateFormatter()
         if let custom = config.string("format") { f.dateFormat = custom } else {
@@ -222,8 +229,12 @@ final class ClockWidget: Widget {
         drawText(time, font: Theme.mono(13, .semibold), color: Theme.text, in: NSRect(x: 7, y: 1.2, width: bounds.width - 12, height: 17))
         drawText(dayFmt.string(from: now), font: Theme.font(8.5, .medium), color: Theme.dim, in: NSRect(x: 7, y: 16.5, width: 44, height: 12))
         if config.bool("battery") != false, let pct = env.system.battery {
-            let c: NSColor = env.system.charging || env.system.onAC ? Theme.green : (pct <= 20 ? Theme.red : Theme.dim)
-            drawText("\(pct)%", font: Theme.mono(8.5, .semibold), color: c, in: NSRect(x: bounds.width - 34, y: 16.5, width: 28, height: 12), align: .right)
+            let plugged = env.system.charging || env.system.onAC
+            let c: NSColor = plugged ? Theme.green : (pct <= 15 ? Theme.red : Theme.dim)
+            drawText("\(pct)%", font: Theme.mono(8.5, .semibold), color: c, in: NSRect(x: bounds.width - 32, y: 16.5, width: 26, height: 12), align: .right)
+            if env.system.charging {   // ⚡ = charging right now
+                icon("bolt.fill", size: 7.5, color: Theme.green, at: NSPoint(x: bounds.width - 6 - textWidth("\(pct)%", font: Theme.mono(8.5, .semibold)) - 5, y: 22.5), weight: .heavy)
+            }
         }
     }
 }
@@ -365,7 +376,7 @@ final class CalendarWidget: Widget {
             sub = d <= 0 ? "now · ends in \(Fmt.countdown(e.endDate.timeIntervalSinceNow))" : "in \(Fmt.countdown(d))" + (e.location.map { " · \($0)" } ?? "")
             if d < 300 { color = Theme.amber }
         } else {
-            title = granted ? "No more events" : "Calendar"; sub = granted ? "enjoy the free time" : "allow access in Settings"
+            title = granted ? "No more events" : "Calendar"; sub = granted ? "You're free" : "Tap to allow access"
         }
         if let c = next?.calendar?.color { c.setFill() } else { Theme.accent.setFill() }
         NSBezierPath(roundedRect: NSRect(x: 6, y: 5, width: 3, height: 20), xRadius: 1.5, yRadius: 1.5).fill()
@@ -436,123 +447,5 @@ final class TextWidget: Widget {
         if config.bool("panel") != false { panel() }
         drawText(config.string("text") ?? "Hello ✳", font: Theme.font(CGFloat(config.number("size") ?? 12), .semibold),
                  color: config.color("color") ?? Theme.text, in: NSRect(x: 4, y: 7, width: bounds.width - 8, height: 17), align: .center)
-    }
-}
-
-// MARK: - Network data
-
-/// Current weather from Open-Meteo (free, no key). Options: "location": "Berlin" or "lat"/"lon"; "unit": "c" | "f".
-final class WeatherWidget: Widget {
-    override class var defaultWidth: CGFloat { 92 }
-    private var temp: Double?, code = 0, isDay = true, place = ""
-    private var lastFetch = -10_000.0
-
-    override func update() {
-        if Clock.isDemo { temp = 72; code = 1; place = "SAN FRANCISCO"; return }
-        if Clock.t() - lastFetch > (temp == nil ? 60 : 900) { fetch() }
-        needsDisplay = true
-    }
-
-    private func fetch() {
-        lastFetch = Clock.t()
-        let unit = (config.string("unit") ?? (Locale.current.usesMetricSystem ? "c" : "f")).lowercased() == "f" ? "fahrenheit" : "celsius"
-        func forecast(_ lat: Double, _ lon: Double) {
-            let u = "https://api.open-meteo.com/v1/forecast?latitude=\(lat)&longitude=\(lon)&current=temperature_2m,weather_code,is_day&temperature_unit=\(unit)"
-            guard let url = URL(string: u) else { return }
-            URLSession.shared.dataTask(with: url) { [weak self] d, _, _ in
-                guard let d, let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let c = j["current"] as? [String: Any] else { return }
-                DispatchQueue.main.async {
-                    self?.temp = (c["temperature_2m"] as? NSNumber)?.doubleValue
-                    self?.code = (c["weather_code"] as? NSNumber)?.intValue ?? 0
-                    self?.isDay = (c["is_day"] as? NSNumber)?.intValue != 0
-                    self?.needsDisplay = true
-                }
-            }.resume()
-        }
-        if let lat = config.number("lat"), let lon = config.number("lon") {
-            place = config.string("label") ?? ""
-            forecast(lat, lon)
-        } else if let loc = config.string("location"),
-                  let q = loc.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-                  let url = URL(string: "https://geocoding-api.open-meteo.com/v1/search?count=1&name=\(q)") {
-            URLSession.shared.dataTask(with: url) { [weak self] d, _, _ in
-                guard let d, let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-                      let r = (j["results"] as? [[String: Any]])?.first,
-                      let lat = (r["latitude"] as? NSNumber)?.doubleValue, let lon = (r["longitude"] as? NSNumber)?.doubleValue else { return }
-                DispatchQueue.main.async { self?.place = self?.config.string("label") ?? (r["name"] as? String ?? loc) }
-                forecast(lat, lon)
-            }.resume()
-        }
-    }
-
-    private var symbol: String {
-        switch code {
-        case 0: return isDay ? "sun.max.fill" : "moon.stars.fill"
-        case 1, 2: return isDay ? "cloud.sun.fill" : "cloud.moon.fill"
-        case 3: return "cloud.fill"
-        case 45, 48: return "cloud.fog.fill"
-        case 51...67, 80...82: return "cloud.rain.fill"
-        case 71...77, 85, 86: return "cloud.snow.fill"
-        case 95...99: return "cloud.bolt.rain.fill"
-        default: return "cloud.fill"
-        }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        panel()
-        guard config.string("location") != nil || config.number("lat") != nil || Clock.isDemo else {
-            twoLine("Weather", "set \"location\" in config"); return
-        }
-        guard let temp else { twoLine("…", "loading"); return }
-        if let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 14, weight: .medium).applying(.preferringMulticolor())) {
-            image(img, in: NSRect(x: 17 - img.size.width / 2, y: 15 - img.size.height / 2, width: img.size.width, height: img.size.height))
-        }
-        twoLine("\(Int(temp.rounded()))°", place.uppercased(), x: 32)
-    }
-}
-
-/// Crypto spot price from Coinbase's public API. Options: "symbol": "BTC", "currency": "USD".
-final class CryptoWidget: Widget {
-    override class var defaultWidth: CGFloat { 118 }
-    private var price: Double?
-    private var history: [Double] = []
-    private var lastFetch = -10_000.0
-    private var sym: String { (config.string("symbol") ?? "BTC").uppercased() }
-    private var cur: String { (config.string("currency") ?? "USD").uppercased() }
-
-    override func update() {
-        if Clock.isDemo {
-            history = (0..<30).map { (i: Int) -> Double in let x = Double(i); return 97_000.0 + 900.0 * sin(x / 4.0) + x * 40.0 }; price = history.last; return
-        }
-        if Clock.t() - lastFetch > (price == nil ? 20 : 60) { fetch() }
-        needsDisplay = true
-    }
-
-    private func fetch() {
-        lastFetch = Clock.t()
-        guard let url = URL(string: "https://api.coinbase.com/v2/prices/\(sym)-\(cur)/spot") else { return }
-        URLSession.shared.dataTask(with: url) { [weak self] d, _, _ in
-            guard let d, let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-                  let amount = ((j["data"] as? [String: Any])?["amount"] as? String).flatMap(Double.init) else { return }
-            DispatchQueue.main.async {
-                self?.price = amount
-                self?.history.append(amount)
-                if (self?.history.count ?? 0) > 60 { self?.history.removeFirst() }
-                self?.needsDisplay = true
-            }
-        }.resume()
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        panel()
-        guard let price else { twoLine(sym, "loading…"); return }
-        let up = (history.first ?? price) <= price
-        let f = NumberFormatter(); f.numberStyle = .currency; f.currencyCode = cur; f.maximumFractionDigits = price > 100 ? 0 : 2
-        twoLine(f.string(from: NSNumber(value: price)) ?? "\(price)", sym, width: 70)
-        if history.count > 1, let lo = history.min(), let hi = history.max() {
-            let norm = history.map { hi > lo ? ($0 - lo) / (hi - lo) : 0.5 }
-            Sparkline.line(norm, in: NSRect(x: bounds.width - 40, y: 6, width: 34, height: 18), color: up ? Theme.green : Theme.red, maxValue: 1, fill: false)
-        }
     }
 }

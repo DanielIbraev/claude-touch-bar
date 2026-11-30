@@ -285,20 +285,16 @@ final class MediaMonitor {
                 return
             }
         }
-        if let u = URL(string: "https://music.youtube.com") { ws.open(u) }
+        if let u = URL(string: "https://music.youtube.com") { ws.open(u) }   // just opens your browser
     }
 
+    /// The AppleScript fallback has no artwork (fetching Spotify's cover would need the network,
+    /// and ClaudeBar never goes online). The vinyl shows a plain label instead.
     private func loadArtwork(for t: Track) {
         let key = t.player + t.title + t.album
         guard key != artworkKey else { return }
         artworkKey = key
         artwork = nil
-        if t.player == "Spotify", let url = URL(string: t.artworkURL), !t.artworkURL.isEmpty {
-            URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-                guard let data, let img = NSImage(data: data) else { return }
-                DispatchQueue.main.async { if self?.artworkKey == key { self?.artwork = img } }
-            }.resume()
-        }
     }
 
     // MARK: Demo

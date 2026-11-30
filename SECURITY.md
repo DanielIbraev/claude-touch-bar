@@ -18,7 +18,7 @@ check it before you install it.
 - Brightness, volume, mic mute, Night Shift, keyboard light and Touch Bar dimming, but only when you use those controls (or turn on `keepAwake`).
 
 ## Network
-None by default. Only the optional `weather` (Open-Meteo) and `crypto` (Coinbase public price API) widgets make requests, and only if you add them. No analytics, no telemetry, no accounts.
+**None.** ClaudeBar makes no network requests at all: no APIs, no API keys, no analytics, no telemetry, no accounts, no cost. Everything it shows comes from your own Mac. The only things that touch the internet are buttons you press yourself, like "Ask Claude", which opens claude.ai in your browser.
 
 ## Permissions it may ask for (only when you use the feature)
 - **Accessibility**: to send keys (Esc, F-keys, shortcuts) and media keys.

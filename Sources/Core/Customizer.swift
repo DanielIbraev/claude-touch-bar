@@ -1,16 +1,17 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// The "Customize…" window: a visual editor for ~/.claudebar/config.json.
-/// Pick a page, add / remove / drag widgets, tweak their options, see a live preview, hit Save —
-/// the Touch Bar (or notch island) reloads instantly. No JSON needed.
+// The "Customize…" window, designed for people who just want their bar to look great:
+// iPhone-style widget editing (drag to reorder, − to remove, + from a gallery with live previews),
+// one-tap starter looks, and a handful of plain-language switches. Changes apply instantly.
+
+// MARK: - Model
 
 struct EditableWidget: Identifiable, Equatable {
     let id = UUID()
     var type: String
-    var options: [String: String]       // everything except "type", as text
-
-    static func == (a: Self, b: Self) -> Bool { a.id == b.id && a.type == b.type && a.options == b.options }
+    var options: [String: String]
 
     init(type: String, options: [String: String] = [:]) { self.type = type; self.options = options }
 
@@ -30,16 +31,19 @@ struct EditableWidget: Identifiable, Equatable {
         var d: [String: Any] = ["type": type]
         for (k, v) in options where !v.isEmpty || k == "label" {
             if v == "true" { d[k] = true } else if v == "false" { d[k] = false }
-            else if let n = Double(v), !["label", "text", "keys", "symbol", "location", "command", "target", "format"].contains(k) { d[k] = n }
-            else if (v.hasPrefix("[") || v.hasPrefix("{")), let o = try? JSONSerialization.jsonObject(with: Data(v.utf8)) { d[k] = o }
+            else if let n = Double(v), !["label", "text", "keys", "symbol", "command", "target", "format", "app", "dir"].contains(k) { d[k] = n }
+            else if v.hasPrefix("[") || v.hasPrefix("{"), let o = try? JSONSerialization.jsonObject(with: Data(v.utf8)) { d[k] = o }
             else { d[k] = v }
         }
         return d
     }
 
-    var config: WidgetConfig { (WidgetConfig(json) ?? WidgetConfig(type: type)) }
+    var config: WidgetConfig { WidgetConfig(json) ?? WidgetConfig(type: type) }
+    var isFlexSpace: Bool { type == "spacer" && options["width"] == nil }
+
     var width: CGFloat {
         if let w = Double(options["width"] ?? "") { return CGFloat(w) }
+        if isFlexSpace { return 0 }
         if options["style"] == "compact" { return 50 }
         return Registry.all.first { $0.name == type }?.type.defaultWidth ?? 80
     }
@@ -50,288 +54,708 @@ struct EditablePage: Identifiable {
     var name: String
     var items: [EditableWidget]
     var isIslandRow = false
+
+    var title: String {
+        switch name {
+        case "main": return "Main"
+        case "tools": return "Tools"
+        case "system": return "System"
+        case "fkeys": return "F-Keys"
+        default: return name.prefix(1).uppercased() + name.dropFirst()
+        }
+    }
 }
 
-/// Options worth exposing per widget type (anything else can still be added by name).
-enum WidgetOptions {
-    static let common = ["width", "tap", "hold", "priority"]
-    static let specific: [String: [String]] = [
-        "claude-usage": ["mode"], "claude-new": ["dir", "command", "app"],
-        "now-playing": ["player", "showApp"], "clock": ["format", "battery"], "world-clock": ["timezone", "label"],
-        "pomodoro": ["minutes"], "brightness": ["style"], "volume": ["style"], "keyboard-light": ["style"],
-        "caffeinate": ["holdMinutes", "label"], "key": ["keys", "symbol", "label"], "app": ["app"],
-        "button": ["symbol", "label", "emoji", "color"], "script": ["command", "interval", "symbol", "label", "timeout"],
-        "text": ["text", "size", "color"], "weather": ["location", "unit", "label"], "crypto": ["symbol", "currency"],
-        "page": ["target", "symbol"], "cpu": ["topProcess"], "fkeys": ["count"], "claude-avatar": ["panel"],
+// MARK: - Friendly catalog
+
+enum Category: String, CaseIterable { case claude = "Claude", music = "Music", controls = "Controls", info = "Info", shortcuts = "Shortcuts" }
+
+struct OptionSpec {
+    enum Kind { case choice([(String, String)]), stepper(Int, Int, Int, String), text(String), toggle }
+    let key: String
+    let label: String
+    let kind: Kind
+}
+
+struct CatalogEntry {
+    let type: String
+    let name: String
+    let blurb: String
+    let category: Category
+    var options: [OptionSpec] = []
+    var advanced = false
+}
+
+enum Catalog {
+    static let sizes: [(String, String)] = [("Small", "0.8"), ("Medium", "1"), ("Large", "1.25")]
+    static let cities: [(String, String)] = [
+        ("London", "Europe/London"), ("New York", "America/New_York"), ("Los Angeles", "America/Los_Angeles"),
+        ("Chicago", "America/Chicago"), ("Paris", "Europe/Paris"), ("Berlin", "Europe/Berlin"), ("Dubai", "Asia/Dubai"),
+        ("Mumbai", "Asia/Kolkata"), ("Singapore", "Asia/Singapore"), ("Tokyo", "Asia/Tokyo"), ("Sydney", "Australia/Sydney"),
     ]
-    static let hints: [String: String] = [
-        "width": "points (bar is 1004 wide)", "tap": "e.g. url:https://claude.ai · open:Safari · shell:say hi · keys:cmd+shift+4",
-        "hold": "action on long-press", "priority": "low · normal · high", "style": "slider · compact", "mode": "today · 5h · week",
-        "format": "e.g. HH:mm:ss", "timezone": "e.g. Asia/Tokyo", "location": "city name", "unit": "c · f", "symbol": "SF Symbol name",
-        "keys": "e.g. cmd+shift+4", "app": "name or bundle id", "command": "shell command", "interval": "seconds",
-        "target": "page name", "minutes": "focus length", "player": "app to open when idle",
+
+    static let entries: [CatalogEntry] = [
+        CatalogEntry(type: "claude", name: "Claude status", blurb: "Clawd + what Claude is doing right now", category: .claude,
+                     options: [OptionSpec(key: "size", label: "Size", kind: .choice(sizes))]),
+        CatalogEntry(type: "claude-avatar", name: "Clawd", blurb: "Just the little guy, reacting to Claude", category: .claude),
+        CatalogEntry(type: "claude-limits", name: "Plan limits", blurb: "How much of your Claude plan is left", category: .claude),
+        CatalogEntry(type: "claude-usage", name: "Claude usage", blurb: "Tokens and prompts with a mini chart", category: .claude,
+                     options: [OptionSpec(key: "mode", label: "Show", kind: .choice([("Today", "today"), ("Last 5 hours", "5h"), ("This week", "week")]))]),
+        CatalogEntry(type: "claude-sessions", name: "Sessions", blurb: "A dot for every open Claude Code session", category: .claude),
+        CatalogEntry(type: "claude-app", name: "Ask Claude", blurb: "Opens Claude in one tap", category: .claude),
+        CatalogEntry(type: "claude-new", name: "New Claude Code", blurb: "Starts Claude Code in Terminal", category: .claude, advanced: true),
+
+        CatalogEntry(type: "now-playing", name: "Now playing", blurb: "Spinning record for any music app", category: .music,
+                     options: [OptionSpec(key: "size", label: "Size", kind: .choice(sizes)), OptionSpec(key: "showApp", label: "Show app name", kind: .toggle)]),
+        CatalogEntry(type: "media-controls", name: "Music controls", blurb: "Back · Play · Next", category: .music),
+        CatalogEntry(type: "visualizer", name: "Equalizer", blurb: "Bars that dance to your music", category: .music),
+        CatalogEntry(type: "output-device", name: "Sound output", blurb: "Switch speakers ↔ headphones", category: .music),
+
+        CatalogEntry(type: "brightness", name: "Brightness", blurb: "Tap to open a big slider", category: .controls,
+                     options: [OptionSpec(key: "style", label: "Look", kind: .choice([("Button", "compact"), ("Slider", "slider")]))]),
+        CatalogEntry(type: "volume", name: "Volume", blurb: "Tap to open a big slider", category: .controls,
+                     options: [OptionSpec(key: "style", label: "Look", kind: .choice([("Button", "compact"), ("Slider", "slider")]))]),
+        CatalogEntry(type: "mic-mute", name: "Mic mute", blurb: "Mute your mic for calls", category: .controls),
+        CatalogEntry(type: "mute", name: "Mute", blurb: "Silence your Mac", category: .controls),
+        CatalogEntry(type: "night-shift", name: "Night Shift", blurb: "Warmer screen at night", category: .controls),
+        CatalogEntry(type: "keyboard-light", name: "Keyboard light", blurb: "Backlight slider", category: .controls),
+        CatalogEntry(type: "caffeinate", name: "Stay awake", blurb: "Stop your Mac from sleeping", category: .controls),
+        CatalogEntry(type: "dark-mode", name: "Dark mode", blurb: "Switch light ↔ dark", category: .controls),
+        CatalogEntry(type: "lock", name: "Lock", blurb: "Lock your screen", category: .controls),
+        CatalogEntry(type: "screenshot", name: "Screenshot", blurb: "Open the screenshot tool", category: .controls),
+        CatalogEntry(type: "sleep-display", name: "Screen off", blurb: "Turn the display off", category: .controls),
+
+        CatalogEntry(type: "clock", name: "Clock", blurb: "Time, date and battery", category: .info,
+                     options: [OptionSpec(key: "format", label: "Style", kind: .choice([("Auto", ""), ("12-hour", "h:mm"), ("24-hour", "HH:mm"), ("With seconds", "h:mm:ss")]))]),
+        CatalogEntry(type: "battery", name: "Battery", blurb: "Charge, and whether it's charging", category: .info),
+        CatalogEntry(type: "stats", name: "CPU & memory", blurb: "How hard your Mac is working", category: .info),
+        CatalogEntry(type: "pomodoro", name: "Focus timer", blurb: "Tap to focus, hold to reset", category: .info,
+                     options: [OptionSpec(key: "minutes", label: "Length", kind: .stepper(5, 90, 5, "min"))]),
+        CatalogEntry(type: "world-clock", name: "World clock", blurb: "Time somewhere else", category: .info,
+                     options: [OptionSpec(key: "timezone", label: "City", kind: .choice(cities))]),
+        CatalogEntry(type: "calendar", name: "Next event", blurb: "Your next meeting, with a countdown", category: .info),
+        CatalogEntry(type: "date", name: "Date", blurb: "A tiny calendar page", category: .info),
+        CatalogEntry(type: "stopwatch", name: "Stopwatch", blurb: "Tap start / stop", category: .info),
+        CatalogEntry(type: "network", name: "Internet speed", blurb: "Live download / upload", category: .info),
+        CatalogEntry(type: "disk", name: "Storage", blurb: "Free space on your Mac", category: .info),
+        CatalogEntry(type: "cpu-graph", name: "CPU graph", blurb: "Scrolling CPU history", category: .info),
+        CatalogEntry(type: "wifi", name: "Wi-Fi", blurb: "Signal strength", category: .info),
+        CatalogEntry(type: "uptime", name: "Uptime", blurb: "Time since restart", category: .info),
+
+        CatalogEntry(type: "dock", name: "Open apps", blurb: "Switch apps from the bar", category: .shortcuts),
+        CatalogEntry(type: "app", name: "App shortcut", blurb: "Open an app in one tap", category: .shortcuts,
+                     options: [OptionSpec(key: "app", label: "App name", kind: .text("Safari"))]),
+        CatalogEntry(type: "app-keys", name: "App controls", blurb: "Show the app's own buttons", category: .shortcuts),
+        CatalogEntry(type: "esc", name: "Esc key", blurb: "An escape key", category: .shortcuts),
+        CatalogEntry(type: "page", name: "Page switch", blurb: "Jump to another page", category: .shortcuts,
+                     options: [OptionSpec(key: "target", label: "Goes to", kind: .text("tools"))]),
+        CatalogEntry(type: "spacer", name: "Space", blurb: "Pushes things apart", category: .shortcuts),
+        CatalogEntry(type: "text", name: "Text", blurb: "A word or emoji", category: .shortcuts,
+                     options: [OptionSpec(key: "text", label: "Text", kind: .text("ship it 🚀"))]),
+        CatalogEntry(type: "button", name: "Custom button", blurb: "Open a website or app", category: .shortcuts, advanced: true),
+        CatalogEntry(type: "key", name: "Shortcut key", blurb: "Press any key combo", category: .shortcuts, advanced: true),
+        CatalogEntry(type: "fkeys", name: "F-keys", blurb: "F1 – F12", category: .shortcuts, advanced: true),
+        CatalogEntry(type: "script", name: "Script output", blurb: "Show a command's result", category: .shortcuts, advanced: true),
+        CatalogEntry(type: "cpu", name: "CPU", blurb: "CPU ring", category: .info, advanced: true),
+        CatalogEntry(type: "memory", name: "Memory", blurb: "Memory ring", category: .info, advanced: true),
     ]
+
+    static func entry(_ type: String) -> CatalogEntry? { entries.first { $0.type == type } }
+    static func name(_ type: String) -> String { entry(type)?.name ?? type }
+}
+
+/// Starter looks — one tap replaces the main page.
+enum Presets {
+    static let all: [(name: String, blurb: String, items: [Any])] = [
+        ("Claude Focus", "Status, plan limits and a focus timer", [
+            "page:tools", ["type": "claude", "width": 300], ["type": "claude-limits", "width": 150], ["type": "pomodoro", "width": 92],
+            ["type": "clock", "width": 82], "spacer", ["type": "brightness", "style": "compact"], ["type": "volume", "style": "compact"]]),
+        ("Music Lover", "Big now-playing, equalizer, controls", [
+            "page:tools", "claude-avatar", ["type": "now-playing", "width": 270], "visualizer", "media-controls",
+            ["type": "output-device", "width": 150], "spacer", ["type": "brightness", "style": "compact"], ["type": "volume", "style": "compact"]]),
+        ("Minimal", "Just Claude, the time and your controls", [
+            "page:tools", ["type": "claude", "width": 320], "spacer", ["type": "clock", "width": 82],
+            ["type": "brightness", "style": "compact"], ["type": "volume", "style": "compact"]]),
+        ("Everything", "Claude, usage, music, stats, clock", [
+            "page:tools", ["type": "claude", "width": 286], ["type": "claude-usage", "width": 146], ["type": "now-playing", "width": 170],
+            ["type": "stats", "width": 92, "priority": "low"], ["type": "clock", "width": 82], "spacer",
+            ["type": "brightness", "style": "compact"], ["type": "volume", "style": "compact"]]),
+    ]
+}
+
+/// Renders widget previews with demo data (cached), handing the clock back to the live app afterwards.
+enum PreviewRenderer {
+    private static var cache: [String: NSImage] = [:]
+    private static let env = Env()
+
+    static func image(_ w: EditableWidget, width: CGFloat? = nil) -> NSImage? {
+        let width = width ?? w.width
+        guard width > 0 else { return nil }
+        let key = w.type + w.options.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined() + "\(width)"
+        if let c = cache[key] { return c }
+        let saved = Clock.demoTime
+        Clock.demoTime = 2
+        defer { Clock.demoTime = saved }
+        env.system.demo(2); env.network.demo(2); env.media.demo()
+        var c = w.config
+        var o = c.options; o["width"] = width; c = WidgetConfig(type: c.type, options: o)
+        guard let v = Registry.make(c, env: env) else { return nil }
+        v.translatesAutoresizingMaskIntoConstraints = true
+        v.frame = NSRect(x: 0, y: 0, width: width, height: 30)
+        let holder = NSView(frame: v.frame); holder.addSubview(v)
+        v.update(); for f in 1...6 { v.animate(frame: f) }
+        v.subviews.forEach { $0.needsDisplay = true }
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(width * 2), pixelsHigh: 60, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        rep.size = NSSize(width: width, height: 30)
+        v.cacheDisplay(in: v.bounds, to: rep)
+        let img = NSImage(size: rep.size); img.addRepresentation(rep)
+        cache[key] = img
+        return img
+    }
+
+    static func clear() { cache.removeAll() }
 }
 
 final class CustomizerModel: ObservableObject {
     @Published var pages: [EditablePage] = []
     @Published var selectedPage: UUID?
-    @Published var selectedWidget: UUID?
-    @Published var accent = Color(Theme.accent)
-    @Published var keepAwake = false
-    @Published var chime = false
-    @Published var fps = 24.0
-    @Published var escButton = "auto"
-    @Published var islandMode = "auto"
-    @Published var preview: NSImage?
-    @Published var status = ""
+    @Published var tab = 0                        // 0 = Touch Bar, 1 = Notch
+    @Published var accent: String = "#D97757" { didSet { changed() } }
+    @Published var keepAwake = false { didSet { changed() } }
+    @Published var chime = false { didSet { changed() } }
+    @Published var boot = true { didSet { changed() } }
+    @Published var smooth = 20.0 { didSet { changed() } }
+    @Published var escButton = "auto" { didSet { changed() } }
+    @Published var islandMode = "auto" { didSet { changed() } }
+    @Published var toast: String?
     private var islandExtra: [String: Any] = [:]
+    private var loading = false
+    private var saveWork: DispatchWorkItem?
+    private var undoStack: [[EditablePage]] = []
+
+    static let accents: [(String, String)] = [("Claude", "#D97757"), ("Ocean", "#4C9BFF"), ("Mint", "#3CCB8B"),
+                                              ("Grape", "#A47CF3"), ("Rose", "#FF6B8B"), ("Graphite", "#9AA0A6")]
 
     init() { load() }
 
     func load() {
-        let (c, err) = AppConfig.load()
-        accent = Color(c.accent ?? Theme.accent)
-        keepAwake = c.keepAwake
-        chime = c.chime
-        fps = c.fps
-        escButton = c.escButton
+        loading = true
+        defer { loading = false }
+        let (c, _) = AppConfig.load()
+        accent = c.accent.map { Self.hex($0) } ?? "#D97757"
+        keepAwake = c.keepAwake; chime = c.chime; boot = c.bootAnimation
+        smooth = c.fps; escButton = c.escButton
         islandMode = c.island["mode"] as? String ?? "auto"
         islandExtra = c.island
         var ps = c.pages.map { EditablePage(name: $0.name, items: $0.items.map(EditableWidget.init)) }
         let rows = (c.island["rows"] as? [[Any]]) ?? IslandController.defaultRows
         for (i, r) in rows.enumerated() {
-            ps.append(EditablePage(name: "Island row \(i + 1)", items: r.compactMap(WidgetConfig.init).map(EditableWidget.init), isIslandRow: true))
+            ps.append(EditablePage(name: "Row \(i + 1)", items: r.compactMap(WidgetConfig.init).map(EditableWidget.init), isIslandRow: true))
         }
         pages = ps
         selectedPage = pages.first?.id
-        status = err ?? ""
-        renderPreview()
     }
 
+    static func hex(_ c: NSColor) -> String {
+        guard let s = c.usingColorSpace(.sRGB) else { return "#D97757" }
+        return String(format: "#%02X%02X%02X", Int(s.redComponent * 255), Int(s.greenComponent * 255), Int(s.blueComponent * 255))
+    }
+
+    var visiblePages: [EditablePage] { pages.filter { $0.isIslandRow == (tab == 1) } }
     var pageIndex: Int? { pages.firstIndex { $0.id == selectedPage } }
+    var capacity: CGFloat { (pageIndex.map { pages[$0].isIslandRow } ?? false) ? 492 : 1004 }
+
+    var used: CGFloat {
+        guard let i = pageIndex else { return 0 }
+        let items = pages[i].items
+        return items.reduce(0) { $0 + $1.width } + CGFloat(max(0, items.count - 1)) * 8
+    }
+
+    func fits(_ type: String) -> Bool {
+        let w = EditableWidget(type: type, options: defaults(for: type)).width
+        return used + w + 8 <= capacity + 0.5
+    }
+
+    private func defaults(for type: String) -> [String: String] {
+        switch type {
+        case "brightness", "volume": return ["style": "compact"]
+        case "page": return ["target": "tools"]
+        case "world-clock": return ["timezone": "Europe/London"]
+        case "app": return ["app": "Safari"]
+        default: return [:]
+        }
+    }
+
+    // MARK: Edits (each one saves automatically)
+
+    private func snapshot() { undoStack.append(pages); if undoStack.count > 30 { undoStack.removeFirst() } }
 
     func add(_ type: String) {
         guard let i = pageIndex else { return }
-        let w = EditableWidget(type: type, options: type == "page" ? ["target": "main"] : [:])
-        pages[i].items.append(w)
-        selectedWidget = w.id
-        renderPreview()
+        snapshot()
+        var w = EditableWidget(type: type, options: defaults(for: type))
+        if pages[i].isIslandRow, w.width > 200 { w.options["width"] = "200" }
+        // keep the right-hand group (brightness / volume) at the end
+        let insertAt = pages[i].items.firstIndex { $0.isFlexSpace } ?? pages[i].items.count
+        pages[i].items.insert(w, at: insertAt)
+        flash("Added \(Catalog.name(type))")
+        changed()
     }
 
     func remove(_ id: UUID) {
-        guard let i = pageIndex else { return }
+        guard let i = pageIndex, let w = pages[i].items.first(where: { $0.id == id }) else { return }
+        snapshot()
         pages[i].items.removeAll { $0.id == id }
-        renderPreview()
+        flash("Removed \(Catalog.name(w.type))")
+        changed()
     }
 
-    func move(from: IndexSet, to: Int) {
-        guard let i = pageIndex else { return }
-        pages[i].items.move(fromOffsets: from, toOffset: to)
-        renderPreview()
+    func move(_ id: UUID, before target: UUID) {
+        guard let i = pageIndex, let from = pages[i].items.firstIndex(where: { $0.id == id }),
+              let to = pages[i].items.firstIndex(where: { $0.id == target }), from != to else { return }
+        let item = pages[i].items.remove(at: from)
+        pages[i].items.insert(item, at: to)
+        changed()
     }
 
-    func addPage() {
-        let p = EditablePage(name: "page\(pages.filter { !$0.isIslandRow }.count + 1)", items: [EditableWidget(type: "page", options: ["target": "main"])])
-        let insertAt = pages.firstIndex { $0.isIslandRow } ?? pages.count
-        pages.insert(p, at: insertAt)
-        selectedPage = p.id
-        renderPreview()
+    func setOption(_ id: UUID, _ key: String, _ value: String?) {
+        guard let i = pageIndex, let j = pages[i].items.firstIndex(where: { $0.id == id }) else { return }
+        if key == "size" {
+            let base = Registry.all.first { $0.name == pages[i].items[j].type }?.type.defaultWidth ?? 100
+            pages[i].items[j].options["width"] = value.flatMap(Double.init).map { String(Int(Double(base) * $0)) }
+        } else {
+            pages[i].items[j].options[key] = (value?.isEmpty ?? true) ? nil : value
+        }
+        changed()
     }
 
-    func deletePage() {
-        guard let i = pageIndex, pages.filter({ !$0.isIslandRow }).count > 1 || pages[i].isIslandRow else { return }
-        pages.remove(at: i)
-        selectedPage = pages.first?.id
-        renderPreview()
+    func applyPreset(_ items: [Any]) {
+        guard let i = pages.firstIndex(where: { !$0.isIslandRow && $0.name == "main" }) ?? pages.firstIndex(where: { !$0.isIslandRow }) else { return }
+        snapshot()
+        pages[i].items = items.compactMap(WidgetConfig.init).map(EditableWidget.init)
+        selectedPage = pages[i].id
+        tab = 0
+        flash("Applied — tap Undo to go back")
+        changed()
     }
 
-    var usedWidth: CGFloat {
-        guard let i = pageIndex else { return 0 }
-        let items = pages[i].items
-        return items.reduce(0) { $0 + ($1.type == "spacer" && $1.options["width"] == nil ? 0 : $1.width) } + CGFloat(max(0, items.count - 1)) * 8
+    func undo() {
+        guard let prev = undoStack.popLast() else { return }
+        let sel = selectedPage.flatMap { id in pages.firstIndex { $0.id == id } }
+        pages = prev
+        if let sel, sel < pages.count { selectedPage = pages[sel].id }
+        changed()
     }
 
-    /// Renders the selected page with demo data (synchronously, then hands the clock back to the live app).
-    func renderPreview() {
-        guard let i = pageIndex else { preview = nil; return }
-        let page = PageConfig(name: pages[i].name, items: pages[i].items.map(\.config))
-        let saved = Theme.accent
-        Theme.accent = NSColor(accent)
-        let bar = PreviewBar(page: page, env: Env())
-        var rep = bar.render(at: 0)
-        for k in 1...20 { rep = bar.render(at: Double(k) / 12) }
-        Clock.demoTime = nil
-        Theme.accent = saved
-        let img = NSImage(size: rep.size)
-        img.addRepresentation(rep)
-        preview = img
+    var canUndo: Bool { !undoStack.isEmpty }
+
+    func resetAll() {
+        snapshot()
+        try? AppConfig.defaultJSON.write(to: AppConfig.url, atomically: true, encoding: .utf8)
+        load()
+        flash("Back to the original layout")
+    }
+
+    private func flash(_ s: String) {
+        toast = s
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in if self?.toast == s { self?.toast = nil } }
+    }
+
+    func changed() {
+        guard !loading else { return }
+        objectWillChange.send()
+        saveWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.save() }
+        saveWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: w)
     }
 
     func save() {
-        var root: [String: Any] = [
-            "accent": NSColor(accent).usingColorSpace(.sRGB).map { String(format: "#%02X%02X%02X", Int($0.redComponent * 255), Int($0.greenComponent * 255), Int($0.blueComponent * 255)) } ?? "#D97757",
-            "escButton": escButton, "fps": Int(fps), "keepAwake": keepAwake, "chime": chime,
-        ]
+        var root: [String: Any] = ["accent": accent, "escButton": escButton, "fps": Int(smooth),
+                                   "keepAwake": keepAwake, "chime": chime, "bootAnimation": boot]
         root["pages"] = pages.filter { !$0.isIslandRow }.map { ["name": $0.name, "items": $0.items.map(\.json)] as [String: Any] }
         var island = islandExtra
         island["mode"] = islandMode
         island["rows"] = pages.filter(\.isIslandRow).map { $0.items.map(\.json) }
         root["island"] = island
-        guard let data = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) else { status = "Couldn't save"; return }
-        let header = "// ClaudeBar config — edited with Customize…  (all widgets: https://github.com/DanielIbraev/claude-touch-bar#widgets)\n"
-        try? FileManager.default.copyItem(at: AppConfig.url, to: AppConfig.url.appendingPathExtension("bak"))
-        do {
-            try (header + String(decoding: data, as: UTF8.self) + "\n").write(to: AppConfig.url, atomically: true, encoding: .utf8)
-            status = "Saved — your Touch Bar updated."
-        } catch { status = "Couldn't save: \(error.localizedDescription)" }
+        guard let data = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) else { return }
+        let header = "// ClaudeBar settings — made with Customize…  (every option: https://github.com/DanielIbraev/claude-touch-bar#customize)\n"
+        try? (header + String(decoding: data, as: UTF8.self) + "\n").write(to: AppConfig.url, atomically: true, encoding: .utf8)
     }
+}
 
-    func resetToDefault() {
-        try? AppConfig.defaultJSON.write(to: AppConfig.url, atomically: true, encoding: .utf8)
-        load()
-        status = "Reset to the default layout."
-    }
+// MARK: - Views
+
+private extension Color {
+    init(hex: String) { self = Color(nsColor: Theme.hex(hex) ?? Theme.orange) }
+    static let card = Color(nsColor: NSColor(white: 1, alpha: 0.06))
 }
 
 struct CustomizerView: View {
     @ObservedObject var model: CustomizerModel
-    @State private var addFilter = ""
+    @State private var category: Category? = nil
+    @State private var showAdvanced = false
+    @State private var editing: UUID?
+    @State private var dragging: UUID?
+    @State private var hovered: UUID?
+
+    var accent: Color { Color(hex: model.accent) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            previewStrip
-            Divider()
-            HSplitView {
-                pageList.frame(minWidth: 170, maxWidth: 210)
-                widgetList.frame(minWidth: 260)
-                inspector.frame(minWidth: 290)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 26) {
+                header
+                barCard
+                presets
+                gallery
+                settings
             }
-            Divider()
-            footer
+            .padding(28)
         }
-        .frame(minWidth: 920, minHeight: 600)
+        .frame(minWidth: 940, minHeight: 680)
+        .background(Color(nsColor: Theme.rgb(0x1A1816)))
+        .overlay(alignment: .bottom) { toast }
+        .preferredColorScheme(.dark)
     }
 
-    private var previewStrip: some View {
-        VStack(alignment: .leading, spacing: 6) {
+    // MARK: Header
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 14) {
+            Image(nsImage: Clawd.icon(height: 34)).interpolation(.none)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Make it yours").font(.system(size: 26, weight: .bold, design: .serif))
+                Text("Drag to rearrange · click − to remove · click a widget for options. Changes show up instantly.")
+                    .font(.callout).foregroundColor(.secondary)
+            }
+            Spacer()
+            if model.canUndo { Button("Undo") { model.undo() }.keyboardShortcut("z") }
+            Button("Done") { NSApp.keyWindow?.close() }.keyboardShortcut(.defaultAction).tint(accent).buttonStyle(.borderedProminent)
+        }
+    }
+
+    // MARK: Your bar
+
+    private var barCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Preview").font(.headline)
+                Picker("", selection: $model.tab) {
+                    Text("Touch Bar").tag(0)
+                    Text("Notch").tag(1)
+                }
+                .pickerStyle(.segmented).frame(width: 220).labelsHidden()
+                .onChange(of: model.tab) { _ in model.selectedPage = model.visiblePages.first?.id }
                 Spacer()
-                let w = model.usedWidth
-                Text("\(Int(w)) / 1004 pt used").font(.caption).foregroundColor(w > 1004 ? .red : .secondary)
-            }
-            if let img = model.preview {
-                Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
-                    .background(Color.black).cornerRadius(8)
-            }
-        }
-        .padding(14)
-    }
-
-    private var pageList: some View {
-        VStack(alignment: .leading) {
-            Text("Pages").font(.headline).padding([.top, .horizontal])
-            List(selection: $model.selectedPage) {
-                Section(header: Text("Touch Bar")) {
-                    ForEach(model.pages.filter { !$0.isIslandRow }) { p in Text(p.name).tag(Optional(p.id)) }
-                }
-                Section(header: Text("Notch island (Macs without a Touch Bar)")) {
-                    ForEach(model.pages.filter(\.isIslandRow)) { p in Text(p.name).tag(Optional(p.id)) }
-                }
-            }
-            HStack {
-                Button("+ Page") { model.addPage() }
-                Button("Delete") { model.deletePage() }
-            }.padding([.horizontal, .bottom])
-        }
-        .onChange(of: model.selectedPage) { _ in model.selectedWidget = nil; model.renderPreview() }
-    }
-
-    private var widgetList: some View {
-        VStack(alignment: .leading) {
-            HStack {
-                Text("Widgets on this page").font(.headline)
-                Spacer()
-                Menu("+ Add widget") {
-                    ForEach(Registry.all, id: \.name) { w in
-                        Button("\(w.name) — \(w.summary)") { model.add(w.name) }
+                HStack(spacing: 6) {
+                    ForEach(model.visiblePages) { p in
+                        Button(p.title) { model.selectedPage = p.id }
+                            .buttonStyle(Pill(selected: model.selectedPage == p.id, accent: accent))
                     }
-                }.frame(width: 130)
-            }.padding([.top, .horizontal])
-            if let i = model.pageIndex {
-                if !model.pages[i].isIslandRow {
-                    TextField("Page name", text: $model.pages[i].name).padding(.horizontal)
                 }
-                List(selection: $model.selectedWidget) {
-                    ForEach(model.pages[i].items) { w in
-                        HStack {
-                            Text(w.type).font(.system(.body, design: .monospaced))
-                            Spacer()
-                            Text(w.type == "spacer" && w.options["width"] == nil ? "flex" : "\(Int(w.width))").foregroundColor(.secondary)
-                            Button { model.remove(w.id) } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless)
-                        }.tag(Optional(w.id))
-                    }
-                    .onMove { model.move(from: $0, to: $1) }
-                }
-                Text("Drag to reorder.").font(.caption).foregroundColor(.secondary).padding([.horizontal, .bottom])
             }
+            if model.tab == 1 {
+                Text("On Macs without a Touch Bar, these rows appear when you hover the notch.")
+                    .font(.caption).foregroundColor(.secondary)
+            }
+            preview
+            spaceMeter
+        }
+        .padding(18)
+        .background(RoundedRectangle(cornerRadius: 18).fill(Color.card))
+    }
+
+    private var preview: some View {
+        let scale: CGFloat = model.capacity > 600 ? 0.86 : 1.5
+        return ZStack(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 12).fill(Color.black)
+                .frame(width: model.capacity * scale + 16, height: 30 * scale + 20)
+            HStack(spacing: 8 * scale) {
+                if let i = model.pageIndex {
+                    ForEach(Array(model.pages[i].items.enumerated()), id: \.element.id) { idx, w in
+                        tile(w, scale: scale, index: idx)
+                    }
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(width: model.capacity * scale + 16, alignment: .leading)
         }
     }
 
-    private var inspector: some View {
+    @ViewBuilder
+    private func tile(_ w: EditableWidget, scale: CGFloat, index: Int) -> some View {
+        if w.isFlexSpace {
+            Spacer(minLength: 12 * scale)
+                .frame(height: 30 * scale)
+                .onDrop(of: [UTType.text], delegate: Reorder(target: w.id, model: model, dragging: $dragging))
+        } else {
+            ZStack(alignment: .topLeading) {
+                Group {
+                    if let img = PreviewRenderer.image(w) {
+                        Image(nsImage: img).resizable().frame(width: w.width * scale, height: 30 * scale)
+                    } else {
+                        RoundedRectangle(cornerRadius: 6).fill(Color.card).frame(width: w.width * scale, height: 30 * scale)
+                    }
+                }
+                .opacity(dragging == w.id ? 0.35 : 1)
+                .scaleEffect(hovered == w.id ? 1.04 : 1)
+                .shadow(color: hovered == w.id ? accent.opacity(0.6) : .clear, radius: 6)
+                .animation(.spring(response: 0.25, dampingFraction: 0.6), value: hovered)
+                .onHover { inside in hovered = inside ? w.id : (hovered == w.id ? nil : hovered) }
+                .onTapGesture { editing = w.id }
+                .popover(isPresented: Binding(get: { editing == w.id }, set: { if !$0 { editing = nil } })) { optionsSheet(w) }
+                .help(Catalog.name(w.type))
+
+                Button { model.remove(w.id) } label: {
+                    Image(systemName: "minus.circle.fill").font(.system(size: 15)).foregroundStyle(.white, Color(white: 0.35))
+                }
+                .buttonStyle(.plain)
+                .offset(x: -6, y: -6)
+            }
+            .onDrag { dragging = w.id; return NSItemProvider(object: w.id.uuidString as NSString) }
+            .onDrop(of: [UTType.text], delegate: Reorder(target: w.id, model: model, dragging: $dragging))
+        }
+    }
+
+    private var spaceMeter: some View {
+        let frac = min(1, model.used / model.capacity)
+        return HStack(spacing: 10) {
+            ProgressView(value: frac).tint(frac > 0.97 ? .orange : accent).frame(width: 160)
+            Text(frac > 0.97 ? "Full — remove something to add more" : "\(Int((1 - frac) * 100))% space left")
+                .font(.caption).foregroundColor(.secondary)
+        }
+    }
+
+    // MARK: Options popover (plain language)
+
+    private func optionsSheet(_ w: EditableWidget) -> some View {
+        let entry = Catalog.entry(w.type)
+        return VStack(alignment: .leading, spacing: 14) {
+            Text(entry?.name ?? w.type).font(.headline)
+            Text(entry?.blurb ?? "").font(.caption).foregroundColor(.secondary)
+            ForEach(entry?.options ?? [], id: \.key) { opt in optionRow(w, opt) }
+            if (entry?.options ?? []).isEmpty { Text("Nothing to set — it just works.").font(.caption).foregroundColor(.secondary) }
+            Divider()
+            Button(role: .destructive) { editing = nil; model.remove(w.id) } label: { Label("Remove", systemImage: "minus.circle") }
+        }
+        .padding(18)
+        .frame(width: 270)
+    }
+
+    @ViewBuilder
+    private func optionRow(_ w: EditableWidget, _ opt: OptionSpec) -> some View {
+        let current: String = {
+            if opt.key == "size" {
+                let base = Registry.all.first { $0.name == w.type }?.type.defaultWidth ?? 100
+                let ratio = Double(w.width / base)
+                return Catalog.sizes.min { abs(Double($0.1)! - ratio) < abs(Double($1.1)! - ratio) }?.1 ?? "1"
+            }
+            return w.options[opt.key] ?? ""
+        }()
+        switch opt.kind {
+        case .choice(let choices):
+            Picker(opt.label, selection: Binding(get: { current }, set: { model.setOption(w.id, opt.key, $0) })) {
+                ForEach(choices, id: \.1) { Text($0.0).tag($0.1) }
+            }
+        case .stepper(let lo, let hi, let step, let unit):
+            let v = Int(current) ?? 25
+            Stepper("\(opt.label): \(v) \(unit)", value: Binding(get: { v }, set: { model.setOption(w.id, opt.key, String($0)) }), in: lo...hi, step: step)
+        case .text(let placeholder):
+            TextField(opt.label, text: Binding(get: { current }, set: { model.setOption(w.id, opt.key, $0) }), prompt: Text(placeholder))
+        case .toggle:
+            Toggle(opt.label, isOn: Binding(get: { current == "true" }, set: { model.setOption(w.id, opt.key, $0 ? "true" : nil) }))
+        }
+    }
+
+    // MARK: Starter looks
+
+    private var presets: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let pi = model.pageIndex, let wi = model.pages[pi].items.firstIndex(where: { $0.id == model.selectedWidget }) {
-                let type = model.pages[pi].items[wi].type
-                Text(type).font(.system(.title3, design: .monospaced))
-                Text(Registry.all.first { $0.name == type }?.summary ?? "").font(.caption).foregroundColor(.secondary)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach((WidgetOptions.specific[type] ?? []) + WidgetOptions.common, id: \.self) { key in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(key).font(.caption.bold())
-                                TextField(WidgetOptions.hints[key] ?? "", text: Binding(
-                                    get: { model.pages[pi].items[wi].options[key] ?? "" },
-                                    set: { v in
-                                        if v.isEmpty && key != "label" { model.pages[pi].items[wi].options[key] = nil }
-                                        else { model.pages[pi].items[wi].options[key] = v }
-                                    }))
-                                .onSubmit { model.renderPreview() }
-                            }
+            Text("Starter looks").font(.title3.bold())
+            Text("One tap sets up your main page. You can still change anything after.").font(.callout).foregroundColor(.secondary)
+            HStack(spacing: 12) {
+                ForEach(Presets.all, id: \.name) { p in
+                    Button { model.applyPreset(p.items) } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            presetThumb(p.items)
+                            Text(p.name).font(.headline)
+                            Text(p.blurb).font(.caption).foregroundColor(.secondary).lineLimit(2)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(Color.card))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func presetThumb(_ items: [Any]) -> some View {
+        let ws = items.compactMap(WidgetConfig.init).map(EditableWidget.init)
+        let s: CGFloat = 190 / 1004
+        return HStack(spacing: 8 * s) {
+            ForEach(ws) { w in
+                if w.isFlexSpace { Spacer(minLength: 2) }
+                else if let img = PreviewRenderer.image(w) { Image(nsImage: img).resizable().frame(width: w.width * s, height: 30 * s) }
+            }
+        }
+        .frame(width: 190, height: 30 * s + 8, alignment: .leading)
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.black))
+    }
+
+    // MARK: Gallery
+
+    private var gallery: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Add widgets").font(.title3.bold())
+                Spacer()
+                Button("All") { category = nil }.buttonStyle(Pill(selected: category == nil, accent: accent))
+                ForEach(Category.allCases, id: \.self) { c in
+                    Button(c.rawValue) { category = c }.buttonStyle(Pill(selected: category == c, accent: accent))
+                }
+            }
+            let entries = Catalog.entries.filter { !$0.advanced && (category == nil || $0.category == category) }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 12)], spacing: 12) {
+                ForEach(entries, id: \.type) { e in galleryCard(e) }
+            }
+        }
+    }
+
+    private func galleryCard(_ e: CatalogEntry) -> some View {
+        let w = EditableWidget(type: e.type, options: e.type == "brightness" || e.type == "volume" ? ["style": "compact"] : [:])
+        let fits = model.fits(e.type)
+        let pw = min(w.width, 180)
+        return VStack(alignment: .leading, spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8).fill(Color.black).frame(height: 44)
+                if let img = PreviewRenderer.image(w, width: pw) {
+                    Image(nsImage: img).resizable().frame(width: pw * 0.95, height: 28.5)
+                }
+            }
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(e.name).font(.headline)
+                    Text(e.blurb).font(.caption).foregroundColor(.secondary).lineLimit(2)
+                }
+                Spacer()
+                Button { model.add(e.type) } label: {
+                    Image(systemName: "plus.circle.fill").font(.system(size: 22)).foregroundStyle(.white, fits ? accent : .gray)
+                }
+                .buttonStyle(.plain)
+                .disabled(!fits)
+                .help(fits ? "Add to this page" : "No space left on this page")
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.card))
+    }
+
+    // MARK: Settings
+
+    private var settings: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Settings").font(.title3.bold()).padding(.bottom, 10)
+            VStack(spacing: 0) {
+                settingRow("sparkles", "Startup animation", "Clawd builds your bar when your Mac starts") { Toggle("", isOn: $model.boot).labelsHidden() }
+                Divider().padding(.leading, 52)
+                settingRow("sun.max.fill", "Keep Touch Bar on", "Stops it dimming while you use your Mac") { Toggle("", isOn: $model.keepAwake).labelsHidden() }
+                Divider().padding(.leading, 52)
+                settingRow("bell.fill", "Sound when Claude finishes", "A soft chime when a reply is ready") { Toggle("", isOn: $model.chime).labelsHidden() }
+                Divider().padding(.leading, 52)
+                settingRow("paintpalette.fill", "Color", "Used for highlights") {
+                    HStack(spacing: 8) {
+                        ForEach(CustomizerModel.accents, id: \.1) { name, hex in
+                            Circle().fill(Color(hex: hex)).frame(width: 20, height: 20)
+                                .overlay(Circle().stroke(Color.white, lineWidth: model.accent.uppercased() == hex ? 2 : 0))
+                                .onTapGesture { model.accent = hex; PreviewRenderer.clear() }
+                                .help(name)
                         }
                     }
                 }
-                Button("Update preview") { model.renderPreview() }
-            } else {
-                Text("General").font(.headline)
-                Toggle("Keep the Touch Bar awake while I use my Mac", isOn: $model.keepAwake)
-                Text("Stops macOS dimming it after a minute. It still sleeps with your screen.").font(.caption).foregroundColor(.secondary)
-                Toggle("Chime when Claude finishes", isOn: $model.chime)
-                ColorPicker("Accent color", selection: $model.accent).onChange(of: model.accent) { _ in model.renderPreview() }
-                Picker("On-screen Esc key", selection: $model.escButton) {
-                    Text("Auto").tag("auto"); Text("Always").tag("always"); Text("Never").tag("never")
-                }
-                Picker("Notch island", selection: $model.islandMode) {
-                    Text("Auto (Macs without a Touch Bar)").tag("auto"); Text("On").tag("on"); Text("Off").tag("off")
-                }
-                HStack { Text("Animation FPS"); Slider(value: $model.fps, in: 10...60, step: 2); Text("\(Int(model.fps))") }
-                Text("Select a widget to edit its options.").font(.caption).foregroundColor(.secondary)
-                Spacer()
             }
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.card))
+
+            DisclosureGroup(isExpanded: $showAdvanced) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Picker("On-screen Esc key", selection: $model.escButton) {
+                        Text("Automatic").tag("auto"); Text("Always").tag("always"); Text("Never").tag("never")
+                    }
+                    Picker("Notch island", selection: $model.islandMode) {
+                        Text("Automatic (Macs without a Touch Bar)").tag("auto"); Text("Always on").tag("on"); Text("Off").tag("off")
+                    }
+                    HStack {
+                        Text("Animation")
+                        Text("Battery saver").font(.caption).foregroundColor(.secondary)
+                        Slider(value: $model.smooth, in: 12...30, step: 2)
+                        Text("Smoother").font(.caption).foregroundColor(.secondary)
+                    }
+                    Text("More widgets (shortcut keys, scripts, custom buttons) and every option live in the settings file.")
+                        .font(.caption).foregroundColor(.secondary)
+                    HStack {
+                        Button("Open settings file") { NSWorkspace.shared.open(AppConfig.url) }
+                        Button("Reset everything", role: .destructive) { model.resetAll(); PreviewRenderer.clear() }
+                    }
+                }
+                .padding(.top, 10)
+            } label: { Text("Advanced").font(.headline) }
+            .padding(.top, 16)
         }
-        .padding()
     }
 
-    private var footer: some View {
-        HStack {
-            Text(model.status).font(.caption).foregroundColor(.secondary)
+    private func settingRow<C: View>(_ symbol: String, _ title: String, _ sub: String, @ViewBuilder control: () -> C) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundColor(.white)
+                .frame(width: 28, height: 28).background(RoundedRectangle(cornerRadius: 7).fill(accent))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                Text(sub).font(.caption).foregroundColor(.secondary)
+            }
             Spacer()
-            Button("Reset to default") { model.resetToDefault() }
-            Button("Edit JSON (advanced)") { NSWorkspace.shared.open(AppConfig.url) }
-            Button("Save") { model.save() }.keyboardShortcut("s").buttonStyle(.borderedProminent)
+            control()
         }
-        .padding(12)
+        .padding(.horizontal, 12).padding(.vertical, 10)
     }
+
+    private var toast: some View {
+        Group {
+            if let t = model.toast {
+                Text(t).font(.callout.weight(.semibold)).padding(.horizontal, 16).padding(.vertical, 9)
+                    .background(Capsule().fill(Color(white: 0.18))).padding(.bottom, 18)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.3), value: model.toast)
+    }
+}
+
+/// Rounded "chip" buttons, like iOS filter pills.
+struct Pill: ButtonStyle {
+    let selected: Bool
+    let accent: Color
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.callout.weight(.medium))
+            .padding(.horizontal, 12).padding(.vertical, 5)
+            .background(Capsule().fill(selected ? accent : Color(nsColor: NSColor(white: 1, alpha: 0.06))))
+            .foregroundColor(selected ? .white : .primary)
+            .opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
+/// Drag-to-reorder for the preview tiles.
+struct Reorder: DropDelegate {
+    let target: UUID
+    let model: CustomizerModel
+    @Binding var dragging: UUID?
+    func dropEntered(info: DropInfo) {
+        guard let d = dragging, d != target else { return }
+        withAnimation(.spring(response: 0.25)) { model.move(d, before: target) }
+    }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func performDrop(info: DropInfo) -> Bool { dragging = nil; return true }
 }
 
 final class CustomizerWindow {
@@ -340,9 +764,12 @@ final class CustomizerWindow {
     static func show() {
         if let w = shared { w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
         let model = CustomizerModel()
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 660), styleMask: [.titled, .closable, .resizable, .miniaturizable],
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760),
+                         styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
                          backing: .buffered, defer: false)
         w.title = "Customize ClaudeBar"
+        w.titlebarAppearsTransparent = true
+        w.titleVisibility = .hidden
         w.contentView = NSHostingView(rootView: CustomizerView(model: model))
         w.center()
         w.isReleasedWhenClosed = false

@@ -53,10 +53,13 @@ struct AppConfig {
     var fps: Double = 20
     var chime = false
     var keepAwake = false          // stop macOS dimming the Touch Bar while you're using the Mac
+    var bootAnimation = true       // 5-second intro where Clawd builds the bar
     var island: [String: Any] = [:] // Dynamic-Island mode for notch Macs (see README)
 
     static var dir: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claudebar") }
-    static var url: URL { dir.appendingPathComponent("config.json") }
+    /// Tests point this at a scratch copy so they never touch your real settings.
+    static var overrideURL: URL?
+    static var url: URL { overrideURL ?? dir.appendingPathComponent("config.json") }
 
     /// Loads ~/.claudebar/config.json, creating it from the default on first run.
     /// Returns the default config plus an error message if the user's file can't be parsed.
@@ -85,6 +88,7 @@ struct AppConfig {
         c.fps = min(60, max(5, (root["fps"] as? NSNumber)?.doubleValue ?? 20))
         c.chime = (root["chime"] as? NSNumber)?.boolValue ?? false
         c.keepAwake = (root["keepAwake"] as? NSNumber)?.boolValue ?? false
+        c.bootAnimation = (root["bootAnimation"] as? NSNumber)?.boolValue ?? true
         c.island = root["island"] as? [String: Any] ?? [:]
         for p in root["pages"] as? [[String: Any]] ?? [] {
             let items = (p["items"] as? [Any] ?? []).compactMap(WidgetConfig.init)
@@ -148,9 +152,9 @@ struct AppConfig {
             "page:tools",
             { "type": "claude", "width": 286 },
             { "type": "claude-usage", "width": 146 },
-            { "type": "now-playing", "width": 178 },
+            { "type": "now-playing", "width": 170 },
             { "type": "stats", "width": 92, "priority": "low" },
-            { "type": "clock", "width": 74 },
+            { "type": "clock", "width": 82 },
             "spacer",
             { "type": "brightness", "style": "compact" },
             { "type": "volume", "style": "compact" }

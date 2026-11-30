@@ -57,9 +57,9 @@ if let out = value("--render-social") {
     let c = Clawd(); c.mood = .idle
     c.draw(ctx: ctx, origin: CGPoint(x: 100, y: 110), p: 16, t: 0)
     drawText("ClaudeBar", font: .systemFont(ofSize: 92, weight: .heavy), color: Theme.cream, in: NSRect(x: 400, y: 96, width: 860, height: 110))
-    drawText("Claude Code on your MacBook Pro Touch Bar", font: .systemFont(ofSize: 36, weight: .semibold), color: Theme.orangeLight,
+    drawText("Claude on your MacBook Touch Bar & notch", font: .systemFont(ofSize: 36, weight: .semibold), color: Theme.orangeLight,
              in: NSRect(x: 404, y: 212, width: 860, height: 46))
-    drawText("Live prompt status · done alerts · usage & plan limits · 49 widgets", font: .systemFont(ofSize: 25, weight: .medium),
+    drawText("Clawd · done alerts · plan limits · music · 48 widgets · 100% local", font: .systemFont(ofSize: 25, weight: .medium),
              color: Theme.dim, in: NSRect(x: 404, y: 268, width: 860, height: 34))
     // the bar itself, framed like the hardware
     if let barPath = value("--bar"), let bar = NSImage(contentsOfFile: barPath) {
@@ -120,6 +120,33 @@ if let dir = value("--render-island") {
     exit(0)
 }
 
+// Intro animation frames: ClaudeBar --render-boot <dir> [--fps 20]
+if let dir = value("--render-boot") {
+    _ = NSApplication.shared
+    Clock.demoTime = 0
+    let env = Env()
+    env.system.demo(0); env.network.demo(0); env.media.demo()
+    let cfg = try! AppConfig.parse(Data(AppConfig.defaultJSON.utf8))
+    let boot = BootWidget.make(page: cfg.pages[0], width: 1004, env: env)
+    boot.translatesAutoresizingMaskIntoConstraints = true
+    boot.frame = NSRect(x: 0, y: 0, width: 1004, height: 30)
+    let fps = Double(value("--fps") ?? "20")!
+    for i in 0..<Int(BootWidget.duration * fps) {
+        Clock.demoTime = Double(i) / fps
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2008, pixelsHigh: 60, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        rep.size = NSSize(width: 1004, height: 30)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.black.setFill(); NSRect(x: 0, y: 0, width: 1004, height: 30).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        boot.cacheDisplay(in: boot.bounds, to: rep)
+        PreviewBar.write(rep, to: String(format: "%@/frame_%04d.png", dir, i))
+    }
+    print("wrote boot frames")
+    exit(0)
+}
+
 // Every widget on one sheet, using LIVE data (or --demo): ClaudeBar --contact-sheet out.png [--demo] [--scale 2]
 if let out = value("--contact-sheet") {
     _ = NSApplication.shared
@@ -131,7 +158,6 @@ if let out = value("--contact-sheet") {
         var o: [String: Any] = [:]
         switch w.name {
         case "script": o = ["command": "echo hello", "symbol": "terminal"]
-        case "weather": o = ["location": "Boston"]
         case "app": o = ["app": "com.apple.finder"]
         case "page": o = ["target": "tools"]
         case "spacer": o = ["width": 20]

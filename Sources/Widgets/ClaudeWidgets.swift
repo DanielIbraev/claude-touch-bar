@@ -1,7 +1,9 @@
 import AppKit
+import QuartzCore
 
 // MARK: - claude: Clawd + live status
 
+/// Smooth effects run on Core Animation (GPU, ~0 CPU); the text only redraws when it changes.
 final class ClaudeWidget: Widget {
     override class var defaultWidth: CGFloat { 286 }
     override var wantsAnimation: Bool { true }
@@ -10,26 +12,102 @@ final class ClaudeWidget: Widget {
     private var tapMood: (Clawd.Mood, Double)?
     private var lastKind: ClaudeMonitor.Kind = .idle
     private var kindChangedAt = Clock.t()
+    private var lastText = ""
+    private var lastClawd = 0.0
+    private var effectsKind: ClaudeMonitor.Kind?
+
+    // Core Animation effect layers
+    private let scanTrack = CALayer()
+    private let scanGlow = CAGradientLayer()
+    private let border = CAShapeLayer()
+    private let wash = CALayer()
 
     override func setup() {
         clawdView.wantsLayer = true
         addSubview(clawdView)
     }
 
-    private var lastText = ""
-
-    /// Pixel art only changes ~8×/s, so Clawd redraws at half the frame rate; the text panel redraws
-    /// only when its words change or when an effect (scanner / glow / green wash) is running.
-    override func animate(frame: Int) {
-        if Clock.isDemo || frame % 2 == 0 { clawdView.needsDisplay = true }
-        let s = env.claude.summary(now: Clock.date())
-        let text = s.title + s.subtitle
-        let effect = s.kind == .working || s.kind == .attention || (s.kind == .done && Clock.t() - kindChangedAt < 13)
-        if Clock.isDemo || text != lastText || (effect && frame % 3 == 0) {
-            lastText = text
-            needsDisplay = true
+    override func layout() {
+        super.layout()
+        guard let root = layer, !Clock.isDemo else { return }
+        if scanTrack.superlayer == nil {
+            for l in [wash, scanTrack, scanGlow, border] { root.addSublayer(l); l.isHidden = true }
+            scanTrack.backgroundColor = Theme.faint.withAlphaComponent(0.18).cgColor
+            scanTrack.cornerRadius = 0.8
+            scanGlow.colors = [Theme.accent.withAlphaComponent(0).cgColor, Theme.orangeLight.cgColor, Theme.accent.withAlphaComponent(0).cgColor]
+            scanGlow.startPoint = CGPoint(x: 0, y: 0.5); scanGlow.endPoint = CGPoint(x: 1, y: 0.5)
+            border.fillColor = nil
+            border.lineWidth = 1.5
+            border.strokeColor = Theme.amber.cgColor
+            wash.cornerRadius = 6.5
+            wash.anchorPoint = CGPoint(x: 0, y: 0.5)
         }
+        let tx: CGFloat = 52
+        // Layer coordinates are bottom-up even in a flipped view's layer, so place by bounds.
+        let trackY = root.isGeometryFlipped ? 27.2 : bounds.height - 27.2 - 1.6
+        scanTrack.frame = CGRect(x: tx, y: trackY, width: bounds.width - tx - 10, height: 1.6)
+        scanGlow.frame = CGRect(x: tx - 46, y: trackY, width: 46, height: 1.6)
+        border.frame = bounds
+        border.path = CGPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), cornerWidth: 6, cornerHeight: 6, transform: nil)
+        wash.bounds = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height)
+        wash.position = CGPoint(x: 0, y: bounds.midY)
+        effectsKind = nil   // re-apply
     }
+
+    private func applyEffects(_ k: ClaudeMonitor.Kind) {
+        guard !Clock.isDemo, scanTrack.superlayer != nil, effectsKind != k else { return }
+        effectsKind = k
+        for l in [wash, scanTrack, scanGlow, border] { l.removeAllAnimations(); l.isHidden = true }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        switch k {
+        case .working:
+            scanTrack.isHidden = false; scanGlow.isHidden = false
+            let a = CABasicAnimation(keyPath: "position.x")
+            a.fromValue = scanTrack.frame.minX - 23
+            a.toValue = scanTrack.frame.maxX + 23
+            a.duration = 1.8
+            a.repeatCount = .infinity
+            scanGlow.add(a, forKey: "scan")
+        case .attention:
+            border.isHidden = false; wash.isHidden = false
+            wash.backgroundColor = Theme.amber.withAlphaComponent(0.16).cgColor
+            for l in [border, wash] {
+                let p = CABasicAnimation(keyPath: "opacity")
+                p.fromValue = 0.35; p.toValue = 1; p.duration = 0.65
+                p.autoreverses = true; p.repeatCount = .infinity
+                p.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                l.add(p, forKey: "pulse")
+            }
+        case .done:
+            wash.isHidden = false
+            wash.backgroundColor = Theme.green.withAlphaComponent(0.38).cgColor
+            let sweep = CABasicAnimation(keyPath: "bounds.size.width")
+            sweep.fromValue = 0; sweep.toValue = bounds.width; sweep.duration = 0.45
+            sweep.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 1; fade.toValue = 0.15; fade.beginTime = 0.45; fade.duration = 11
+            let g = CAAnimationGroup()
+            g.animations = [sweep, fade]; g.duration = 11.45; g.fillMode = .forwards; g.isRemovedOnCompletion = false
+            wash.add(g, forKey: "done")
+        case .idle:
+            break
+        }
+        CATransaction.commit()
+    }
+
+    /// Clawd is pixel art: 12 redraws a second is all it needs. Text redraws only when it changes.
+    override func animate(frame: Int) {
+        let t = Clock.t()
+        if Clock.isDemo || t - lastClawd >= 1.0 / 12 { lastClawd = t; clawdView.needsDisplay = true }
+        let s = env.claude.summary(now: Clock.date())
+        if s.kind != lastKind { lastKind = s.kind; kindChangedAt = t }
+        applyEffects(s.kind)
+        let text = s.title + s.subtitle
+        if Clock.isDemo || text != lastText { lastText = text; needsDisplay = true }
+    }
+
+    override func update() { needsDisplay = true }
 
     override func defaultTap(at p: NSPoint) {
         if p.x < 50 {
@@ -43,44 +121,38 @@ final class ClaudeWidget: Widget {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let t = Clock.t()
         let s = env.claude.summary(now: Clock.date())
-        if s.kind != lastKind { lastKind = s.kind; kindChangedAt = t }
         let since = t - kindChangedAt
-
         panel()
         let tx: CGFloat = 52
-        switch s.kind {
-        case .attention:
-            let a = 0.35 + 0.35 * CGFloat(sin(t * 5) * 0.5 + 0.5)
-            Theme.amber.withAlphaComponent(a * 0.22).setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 6.5, yRadius: 6.5).fill()
-            let border = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), xRadius: 6, yRadius: 6)
-            border.lineWidth = 1.5
-            Theme.amber.withAlphaComponent(a + 0.25).setStroke()
-            border.stroke()
-        case .done:
-            let fade = max(0.0, 1 - since / 12)
-            if fade > 0 {
+
+        if Clock.isDemo {   // previews/GIFs: draw the effects by hand (Core Animation isn't captured offscreen)
+            switch s.kind {
+            case .attention:
+                let a = 0.35 + 0.35 * CGFloat(sin(t * 5) * 0.5 + 0.5)
+                Theme.amber.withAlphaComponent(a * 0.22).setFill()
+                NSBezierPath(roundedRect: bounds, xRadius: 6.5, yRadius: 6.5).fill()
+                let b = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), xRadius: 6, yRadius: 6)
+                b.lineWidth = 1.5; Theme.amber.withAlphaComponent(a + 0.25).setStroke(); b.stroke()
+            case .done:
+                let fade = max(0.0, 1 - since / 12)
                 ctx.saveGState()
                 NSBezierPath(roundedRect: bounds, xRadius: 6.5, yRadius: 6.5).addClip()
                 Theme.green.withAlphaComponent(CGFloat(0.12 + 0.26 * fade)).setFill()
                 NSRect(x: 0, y: 0, width: bounds.width * CGFloat(min(1, since / 0.45)), height: 30).fill()
                 ctx.restoreGState()
+            case .working:
+                let track = NSRect(x: tx, y: 27.2, width: bounds.width - tx - 10, height: 1.6)
+                Theme.faint.withAlphaComponent(0.18).setFill()
+                NSBezierPath(roundedRect: track, xRadius: 0.8, yRadius: 0.8).fill()
+                let ph = CGFloat((t * 0.55).truncatingRemainder(dividingBy: 1))
+                ctx.saveGState(); NSBezierPath(rect: track).addClip()
+                NSGradient(colors: [Theme.accent.withAlphaComponent(0), Theme.orangeLight, Theme.accent.withAlphaComponent(0)])?
+                    .draw(in: NSRect(x: track.minX - 46 + (track.width + 46) * ph, y: track.minY, width: 46, height: track.height), angle: 0)
+                ctx.restoreGState()
+            case .idle: break
             }
-        case .working:
-            let track = NSRect(x: tx, y: 27.2, width: bounds.width - tx - 10, height: 1.6)
-            Theme.faint.withAlphaComponent(0.18).setFill()
-            NSBezierPath(roundedRect: track, xRadius: 0.8, yRadius: 0.8).fill()
-            let seg: CGFloat = 46
-            let ph = CGFloat((t * 0.55).truncatingRemainder(dividingBy: 1))
-            ctx.saveGState()
-            NSBezierPath(rect: track).addClip()
-            NSGradient(colors: [Theme.accent.withAlphaComponent(0), Theme.orangeLight, Theme.accent.withAlphaComponent(0)])?
-                .draw(in: NSRect(x: track.minX - seg + (track.width + seg) * ph, y: track.minY, width: seg, height: track.height), angle: 0)
-            ctx.restoreGState()
-        case .idle: break
         }
 
-        // Mood
         var mood: Clawd.Mood
         switch s.kind {
         case .attention: mood = .attention
@@ -122,8 +194,10 @@ final class ClawdWidget: Widget {
         addSubview(clawdView)
     }
 
+    private var last = 0.0
     override func animate(frame: Int) {
-        guard Clock.isDemo || frame % 2 == 0 else { return }
+        guard Clock.isDemo || Clock.t() - last >= 1.0 / 12 else { return }
+        last = Clock.t()
         let s = env.claude.summary(now: Clock.date())
         var mood: Clawd.Mood = {
             switch s.kind {
@@ -205,7 +279,7 @@ final class ClaudeLimitsWidget: Widget {
     override func draw(_ dirtyRect: NSRect) {
         panel()
         guard let lim = env.claude.limits else {
-            twoLine("Plan limits", "run claude in a terminal once")
+            twoLine("Plan limits", "Appear after Claude Code runs")
             return
         }
         row(y: 3, label: "5H", pct: lim.fiveHour, reset: lim.fiveHourReset)

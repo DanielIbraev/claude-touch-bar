@@ -259,7 +259,7 @@ final class OutputDeviceWidget: Widget {
     override func draw(_ dirtyRect: NSRect) {
         panel()
         icon(AudioDevices.symbol(for: name), size: 13, color: Theme.text, at: NSPoint(x: 17, y: 15))
-        twoLine(name, count > 1 ? "TAP TO SWITCH · \(count)" : "OUTPUT", x: 32)
+        twoLine(name, count > 1 ? "Tap to switch" : "Sound output", x: 32)
     }
 }
 

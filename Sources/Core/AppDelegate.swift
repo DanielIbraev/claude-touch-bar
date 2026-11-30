@@ -62,7 +62,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         }
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(wake), name: .init("com.apple.screenIsUnlocked"), object: nil)
 
-        if hasTouchBar && !islandDemo { present() }
+        if hasTouchBar && !islandDemo {
+            if config.bootAnimation { playIntro() } else { present() }
+        }
+        if config.bootAnimation { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.island?.peek(.claude, seconds: 3) } }
+    }
+
+    // MARK: Intro
+
+    private static let bootPage = "__boot"
+
+    /// Clawd walks across the bar and builds your widgets (≈5 s). Tap to skip.
+    @objc func playIntro() {
+        guard hasTouchBar else { island?.peek(.claude, seconds: 3); return }
+        let home = currentPage == Self.bootPage || currentPage == Self.panelPage ? (pageOrder.first ?? "main") : currentPage
+        guard var page = config.pages.first(where: { $0.name == home }) ?? config.pages.first else { present(); return }
+        if config.escButton == "always" || (config.escButton == "auto" && Self.needsEsc), !page.items.contains(where: { $0.type == "esc" }) {
+            page = PageConfig(name: page.name, items: [WidgetConfig(type: "esc")] + page.items)
+        }
+        let boot = BootWidget.make(page: page, width: 1004, env: env)
+        let id = NSTouchBarItem.Identifier("claudebar.__boot.\(UUID().uuidString.prefix(6))")
+        widgets[id] = boot
+        pages[Self.bootPage] = [id]
+        boot.onFinish = { [weak self] in
+            guard let self, self.currentPage == Self.bootPage else { return }
+            self.showPage(home)
+            self.pages[Self.bootPage] = nil
+            self.widgets[id] = nil
+        }
+        showPage(Self.bootPage)
+        present()
+        boot.run()
     }
 
     // MARK: Notch island
@@ -108,7 +138,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         let anim = Timer(timeInterval: 1 / config.fps, repeats: true) { [weak self] _ in self?.animateFrame() }
         let ticker = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
         let guardTimer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.watchdog() }
-        timers = [anim, ticker, guardTimer]
+        // Keep-awake: macOS dims after ~60 s without input, so watch closely once you've been idle a while.
+        var awakeTick = 0
+        // (measured: macOS dims at 60 s and 75 s of no input) — re-light within a quarter second.
+        let awake = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+            guard let self, self.config.keepAwake, self.hasTouchBar, !self.islandDemo else { return }
+            awakeTick &+= 1
+            let idle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
+            if idle > 55 || awakeTick % 20 == 0 { TouchBarDisplay.keepLit() }
+        }
+        timers = [anim, ticker, guardTimer, awake]
         timers.forEach { RunLoop.main.add($0, forMode: .common) }
         tick()
     }
@@ -163,7 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         let bar = NSTouchBar()
         bar.delegate = self
         touchBar = bar
-        if pages[currentPage] == nil || currentPage == Self.panelPage { currentPage = pageOrder.first ?? "main" }
+        if pages[currentPage] == nil || currentPage == Self.panelPage || currentPage == Self.bootPage { currentPage = pageOrder.first ?? "main" }
         touchBar.defaultItemIdentifiers = pages[currentPage] ?? []
         if !minimized, lastPresent > 0 { present() }
         if lastPresent > 0 || island != nil { startIsland() }
@@ -259,7 +298,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     /// Every 2 s: if our bar isn't on screen and the user didn't ask to hide it, put it back.
     private func watchdog() {
         guard hasTouchBar, !islandDemo else { return }
-        if config.keepAwake { TouchBarDisplay.keepLit() }
         guard !minimized else { return }
         let anyTouch = visibleWidgets.contains { $0.pressed }
         if !touchBar.isVisible, !anyTouch, CACurrentMediaTime() - lastPresent > 1.5 { present() }
@@ -315,6 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         case "reload": loadConfig(); schedule()
         case "page": showPage(url.pathComponents.dropFirst().first ?? "main"); present()
         case "app-keys": minimize()
+        case "intro", "boot": playIntro()
         case "config", "customize": openCustomizer()
         case "panel": openPanel(url.pathComponents.dropFirst().first ?? "brightness"); present()
         case "brightness", "volume":
@@ -366,6 +405,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         chime.state = UserDefaults.standard.bool(forKey: "chimeOnDone") ? .on : .off
         menu.addItem(chime)
         add("Recount Claude Usage", #selector(rescan))
+        add("Replay Intro", #selector(playIntro))
         menu.addItem(.separator())
         add("ClaudeBar on GitHub", #selector(openGitHub))
         menu.addItem(NSMenuItem(title: "Quit ClaudeBar (restore normal Touch Bar)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))

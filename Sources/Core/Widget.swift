@@ -222,8 +222,6 @@ enum Registry {
         ("button", ButtonWidget.self, "Custom button (options: symbol, label, emoji, tap, color)"),
         ("script", ScriptWidget.self, "Show the output of any shell command (options: command, interval, symbol)"),
         ("text", TextWidget.self, "Static text / emoji"),
-        ("weather", WeatherWidget.self, "Current weather via Open-Meteo (option: location or lat/lon, unit)"),
-        ("crypto", CryptoWidget.self, "Live crypto price + sparkline (option: symbol, e.g. BTC, ETH)"),
         ("page", PageWidget.self, "Switch pages (target: page name)"),
         ("spacer", SpacerWidget.self, "Empty space (flexible unless width is set)"),
     ]
