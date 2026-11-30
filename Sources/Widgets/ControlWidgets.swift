@@ -69,6 +69,7 @@ class SliderWidget: Widget {
     private var startX: CGFloat = 0
     private var startValue: Float = 0
     private var holdWork: DispatchWorkItem?
+    private var lastWrite = -100.0
     var compact: Bool { config.string("style") == "compact" }
     override class var defaultWidth: CGFloat { 104 }
 
@@ -95,7 +96,7 @@ class SliderWidget: Widget {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func update() {
-        guard !dragging, !Clock.isDemo, let v = read() else { needsDisplay = true; return }
+        guard !dragging, !Clock.isDemo, Clock.t() - lastWrite > 2.5, let v = read() else { needsDisplay = true; return }
         value = v
         needsDisplay = true
     }
@@ -142,6 +143,7 @@ class SliderWidget: Widget {
     private func setAbsolute(_ x: CGFloat) { set(Float((x - 28) / (bounds.width - 40))) }
     private func set(_ v: Float) {
         value = min(1, max(0, v))
+        lastWrite = Clock.t()
         write(value)
         needsDisplay = true
     }
@@ -213,19 +215,19 @@ final class VolumeWidget: SliderWidget {
 }
 
 final class KeyboardLightWidget: SliderWidget {
-    override var title: String { "Keyboard" }
+    override var title: String { "Keyboard light" }
     override func read() -> Float? { Clock.isDemo ? 0.4 : KeyboardLight.get() }
     override func write(_ v: Float) { KeyboardLight.set(v) }
-    override func symbol(for v: Float) -> String { v < 0.01 ? "light.min" : "light.max" }
+    override func symbol(for v: Float) -> String { "keyboard" }
     override var tint: NSColor { Theme.blue }
-    override func altAction() { KeyboardLight.set(value > 0.01 ? 0 : 0.5); update() }
+    override func altAction() { value = value > 0.01 ? 0 : 0.5; KeyboardLight.set(value); needsDisplay = true }
 }
 
-/// Tap toggles Night Shift (warmer screen colors).
+/// Tap toggles Night Shift (warmer, less blue screen colors — easier on the eyes at night).
 final class NightShiftWidget: IconButtonWidget {
-    override class var defaultWidth: CGFloat { 92 }
-    override var defaultSymbol: String { "moon.circle.fill" }
-    override var defaultLabel: String? { "Night" }
+    override class var defaultWidth: CGFloat { 112 }
+    override var defaultSymbol: String { isActive ? "moon.fill" : "moon" }
+    override var defaultLabel: String? { "Night Shift" }
     override var isActive: Bool { !Clock.isDemo && NightShift.isOn }
     override var activeColor: NSColor { Theme.amber }
     override func defaultTap(at p: NSPoint) { NightShift.set(!NightShift.isOn) }

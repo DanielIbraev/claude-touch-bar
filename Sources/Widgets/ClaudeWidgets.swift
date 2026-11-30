@@ -16,11 +16,19 @@ final class ClaudeWidget: Widget {
         addSubview(clawdView)
     }
 
+    private var lastText = ""
+
+    /// Pixel art only changes ~8×/s, so Clawd redraws at half the frame rate; the text panel redraws
+    /// only when its words change or when an effect (scanner / glow / green wash) is running.
     override func animate(frame: Int) {
-        clawdView.needsDisplay = true
-        let k = env.claude.summary(now: Clock.date()).kind
-        let fast = Clock.isDemo || k == .working || k == .attention || (k == .done && Clock.t() - kindChangedAt < 13)
-        if fast ? frame % 2 == 0 : frame % 15 == 0 { needsDisplay = true }
+        if Clock.isDemo || frame % 2 == 0 { clawdView.needsDisplay = true }
+        let s = env.claude.summary(now: Clock.date())
+        let text = s.title + s.subtitle
+        let effect = s.kind == .working || s.kind == .attention || (s.kind == .done && Clock.t() - kindChangedAt < 13)
+        if Clock.isDemo || text != lastText || (effect && frame % 3 == 0) {
+            lastText = text
+            needsDisplay = true
+        }
     }
 
     override func defaultTap(at p: NSPoint) {
@@ -115,6 +123,7 @@ final class ClawdWidget: Widget {
     }
 
     override func animate(frame: Int) {
+        guard Clock.isDemo || frame % 2 == 0 else { return }
         let s = env.claude.summary(now: Clock.date())
         var mood: Clawd.Mood = {
             switch s.kind {
@@ -245,6 +254,25 @@ final class ClaudeSessionsWidget: Widget {
         let label = states.isEmpty ? "no sessions" : (working > 0 ? "\(working) working" : "\(states.count) open")
         drawText(label, font: Theme.font(8.5, .medium), color: Theme.dim, in: NSRect(x: 7, y: 16.5, width: bounds.width - 12, height: 12))
     }
+}
+
+// MARK: - claude-app: Claude in general (chat), not just Claude Code
+
+/// Opens the Claude desktop app (or claude.ai if it isn't installed). Hold for a fresh chat in the browser.
+final class ClaudeAppWidget: IconButtonWidget {
+    override class var defaultWidth: CGFloat { 96 }
+    override var defaultLabel: String? { "Ask Claude" }
+    override var customImage: NSImage? { Clawd.icon(height: 12) }
+
+    override func defaultTap(at p: NSPoint) {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") {
+            NSWorkspace.shared.openApplication(at: url, configuration: .init())
+        } else if let u = URL(string: "https://claude.ai/new") {
+            NSWorkspace.shared.open(u)
+        }
+    }
+
+    override func defaultHold() { if let u = URL(string: "https://claude.ai/new") { NSWorkspace.shared.open(u) } }
 }
 
 // MARK: - claude-new

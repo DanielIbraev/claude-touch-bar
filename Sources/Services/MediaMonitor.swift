@@ -1,7 +1,11 @@
 import AppKit
 
-/// What's playing in Spotify or Apple Music (read via AppleScript, so it works on macOS 15.4+
-/// where the private MediaRemote API is locked down). Only talks to a player that is already running.
+/// What's playing — in ANY app: YouTube Music, YouTube in Safari/Chrome/Arc/Brave/Edge,
+/// Spotify, Apple Music, Podcasts, VLC, IINA… It reads the system's "Now Playing" info
+/// (the same thing Control Center shows) through a small helper that runs inside Apple's own
+/// /usr/bin/perl, because macOS 15.4+ only lets Apple-signed processes read it.
+/// The helper is event-driven (no polling) and quits as soon as ClaudeBar does.
+/// If it can't start, ClaudeBar falls back to asking Spotify / Music directly via AppleScript.
 final class MediaMonitor {
     struct Track: Equatable {
         var title: String
@@ -10,73 +14,76 @@ final class MediaMonitor {
         var playing: Bool
         var position: Double
         var duration: Double
-        var player: String          // "Spotify" | "Music"
-        var artworkURL: String
+        var player: String          // app display name, e.g. "YouTube Music", "Google Chrome"
+        var bundle: String = ""
+        var artworkURL: String = ""
         var fetched: Double = Clock.t()
 
-        /// Position extrapolated since the last poll.
         var livePosition: Double {
             guard playing else { return position }
-            return min(duration, position + (Clock.t() - fetched))
+            return duration > 0 ? min(duration, position + (Clock.t() - fetched)) : position + (Clock.t() - fetched)
         }
 
-        static func == (a: Track, b: Track) -> Bool { a.title == b.title && a.artist == b.artist && a.player == b.player }
+        static func == (a: Track, b: Track) -> Bool { a.title == b.title && a.artist == b.artist && a.bundle == b.bundle }
     }
 
     private(set) var track: Track?
-    /// Set when macOS blocked us from asking the player (Automation permission denied).
-    private(set) var needsPermission: String?
     private(set) var artwork: NSImage?
     private(set) var trackChangedAt = Clock.t()
-    private var artworkKey = ""
+    /// Set when macOS blocked the AppleScript fallback (Automation permission denied).
+    private(set) var needsPermission: String?
+    /// Called on the main thread whenever the track changes (used by the notch island).
+    var onTrackChange: ((Track?) -> Void)?
+
+    // Universal adapter
+    private var adapter: Process?
+    private var adapterIn: FileHandle?
+    private var adapterFailures = 0
+    private var buffer = Data()
+    var usingAdapter: Bool { adapter?.isRunning == true }
+
+    // AppleScript fallback
     private var busy = false
+    private var artworkKey = ""
     private let queue = DispatchQueue(label: "claudebar.media", qos: .utility)
-
-    private static let players: [(name: String, bundle: String)] = [
-        ("Spotify", "com.spotify.client"),
-        ("Music", "com.apple.Music"),
-    ]
-
-    private var runningPlayer: String? {
-        let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
-        return Self.players.first { running.contains($0.bundle) }?.name
-    }
 
     func poll() {
         if Clock.isDemo { return }
-        guard !busy else { return }
-        guard let player = runningPlayer else {
-            if track != nil { track = nil; artwork = nil; artworkKey = "" }
-            return
-        }
-        busy = true
-        queue.async { [weak self] in
-            let result = Self.query(player)
-            let denied = Self.lastError.contains("-1743") || Self.lastError.lowercased().contains("not allowed")
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.busy = false
-                self.needsPermission = denied ? player : nil
-                if let result, result != self.track { self.trackChangedAt = Clock.t() }
-                self.track = result
-                if let t = result { self.loadArtwork(for: t) }
-            }
-        }
+        if usingAdapter { return }
+        if adapter == nil, adapterFailures < 3, startAdapter() { return }
+        legacyPoll()
     }
 
     // MARK: Controls
 
     func playPause() {
+        if usingAdapter { send(track == nil ? "play" : "toggle"); nudge { $0.playing.toggle() }; return }
         if track == nil, runningPlayer == nil { Self.openPreferredPlayer(nil); return }
         if !Keyboard.media(.playPause) { tell("playpause") }
         nudge { $0.playing.toggle() }
     }
-    func next() { if !Keyboard.media(.next) { tell("next track") }; refreshSoon() }
-    func previous() { if !Keyboard.media(.previous) { tell("previous track") }; refreshSoon() }
 
-    private func tell(_ cmd: String) {
-        guard let p = runningPlayer ?? track?.player else { return }
-        queue.async { _ = Self.osascript("tell application \"\(p)\" to \(cmd)") }
+    func next() {
+        if usingAdapter { send("next"); return }
+        if !Keyboard.media(.next) { tell("next track") }
+        refreshSoon()
+    }
+
+    func previous() {
+        if usingAdapter { send("prev"); return }
+        if !Keyboard.media(.previous) { tell("previous track") }
+        refreshSoon()
+    }
+
+    /// Bring the app that's playing to the front.
+    func openPlayer() {
+        if let b = track?.bundle, !b.isEmpty, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: b) {
+            NSWorkspace.shared.openApplication(at: url, configuration: .init())
+        } else if let p = track?.player {
+            SystemActions.run("/usr/bin/open", ["-a", p])
+        } else {
+            Self.openPreferredPlayer(nil)
+        }
     }
 
     private func nudge(_ f: (inout Track) -> Void) {
@@ -89,37 +96,164 @@ final class MediaMonitor {
     }
 
     private func refreshSoon() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.poll() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            if self?.usingAdapter == true { self?.send("refresh") } else { self?.legacyPoll() }
+        }
     }
 
-    // MARK: AppleScript
+    // MARK: Universal adapter
+
+    private func startAdapter() -> Bool {
+        guard let res = Bundle.main.resourceURL else { return false }
+        let script = res.appendingPathComponent("nowplaying.pl").path
+        let lib = res.appendingPathComponent("NowPlayingAdapter.dylib").path
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: script), fm.fileExists(atPath: lib), fm.isExecutableFile(atPath: "/usr/bin/perl") else {
+            adapterFailures = 3
+            return false
+        }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+        p.arguments = [script, lib]
+        let out = Pipe(), inp = Pipe()
+        p.standardOutput = out
+        p.standardInput = inp
+        p.standardError = FileHandle.nullDevice
+        out.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let d = h.availableData
+            if d.isEmpty { h.readabilityHandler = nil; return }
+            DispatchQueue.main.async { self?.consume(d) }
+        }
+        p.terminationHandler = { [weak self] proc in
+            DispatchQueue.main.async { self?.adapterExited(proc.terminationStatus) }
+        }
+        do {
+            try p.run()
+            adapter = p
+            adapterIn = inp.fileHandleForWriting
+            return true
+        } catch {
+            adapterFailures += 1
+            return false
+        }
+    }
+
+    private func adapterExited(_ status: Int32) {
+        adapter = nil
+        adapterIn = nil
+        adapterFailures += 1
+        if adapterFailures < 3 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in _ = self?.startAdapter() }
+        }
+    }
+
+    private func send(_ cmd: String) {
+        try? adapterIn?.write(contentsOf: Data((cmd + "\n").utf8))
+    }
+
+    private func consume(_ data: Data) {
+        buffer.append(data)
+        while let nl = buffer.firstIndex(of: 0x0A) {
+            let line = buffer[buffer.startIndex..<nl]
+            buffer.removeSubrange(buffer.startIndex...nl)
+            guard let j = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
+            if j["error"] != nil { adapterFailures = 3; adapter?.terminate(); continue }
+            adapterFailures = 0
+            apply(j)
+        }
+    }
+
+    private func apply(_ j: [String: Any]) {
+        guard let title = j["title"] as? String, !title.isEmpty else {
+            if track != nil { track = nil; artwork = nil; onTrackChange?(nil) }
+            return
+        }
+        let bundle = j["bundle"] as? String ?? ""
+        let t = Track(title: title,
+                      artist: j["artist"] as? String ?? "",
+                      album: j["album"] as? String ?? "",
+                      playing: (j["playing"] as? NSNumber)?.boolValue ?? false,
+                      position: (j["elapsed"] as? NSNumber)?.doubleValue ?? 0,
+                      duration: (j["duration"] as? NSNumber)?.doubleValue ?? 0,
+                      player: Self.appName(bundle),
+                      bundle: bundle,
+                      fetched: Clock.t())
+        let changed = t != track
+        if let art = j["artwork"] as? String {
+            artwork = art.isEmpty ? nil : Data(base64Encoded: art).flatMap(NSImage.init(data:))
+        }
+        if changed { trackChangedAt = Clock.t() }
+        let playStateChanged = track?.playing != t.playing
+        track = t
+        if changed || playStateChanged { onTrackChange?(t) }
+    }
+
+    private static var nameCache: [String: String] = [:]
+    static func appName(_ bundle: String) -> String {
+        if let n = nameCache[bundle] { return n }
+        var name = bundle.isEmpty ? "Now Playing" : bundle
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
+            name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+        }
+        nameCache[bundle] = name
+        return name
+    }
+
+    // MARK: AppleScript fallback (Spotify / Music only)
+
+    private static let players: [(name: String, bundle: String)] = [("Spotify", "com.spotify.client"), ("Music", "com.apple.Music")]
+
+    private var runningPlayer: String? {
+        let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        return Self.players.first { running.contains($0.bundle) }?.name
+    }
+
+    private func legacyPoll() {
+        guard !busy else { return }
+        guard let player = runningPlayer else {
+            if track != nil { track = nil; artwork = nil; artworkKey = ""; onTrackChange?(nil) }
+            return
+        }
+        busy = true
+        queue.async { [weak self] in
+            let result = Self.query(player)
+            let denied = Self.lastError.contains("-1743") || Self.lastError.lowercased().contains("not allowed")
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.busy = false
+                self.needsPermission = denied ? player : nil
+                let changed = result != self.track
+                if let result, changed { self.trackChangedAt = Clock.t() }
+                self.track = result
+                if changed { self.onTrackChange?(result) }
+                if let t = result { self.loadArtwork(for: t) }
+            }
+        }
+    }
+
+    private func tell(_ cmd: String) {
+        guard let p = runningPlayer ?? track?.player else { return }
+        queue.async { _ = Self.osascript("tell application \"\(p)\" to \(cmd)") }
+    }
 
     private static func query(_ player: String) -> Track? {
         let sep = "‖"
-        let script: String
-        if player == "Spotify" {
-            script = """
-            tell application "Spotify"
-              if player state is stopped then return ""
-              set t to current track
-              return (name of t) & "\(sep)" & (artist of t) & "\(sep)" & (album of t) & "\(sep)" & (player state as string) & "\(sep)" & (player position as string) & "\(sep)" & ((duration of t) / 1000 as string) & "\(sep)" & (artwork url of t)
-            end tell
-            """
-        } else {
-            script = """
-            tell application "Music"
-              if player state is stopped then return ""
-              set t to current track
-              return (name of t) & "\(sep)" & (artist of t) & "\(sep)" & (album of t) & "\(sep)" & (player state as string) & "\(sep)" & (player position as string) & "\(sep)" & (duration of t as string) & "\(sep)" & ""
-            end tell
-            """
-        }
+        let art = player == "Spotify" ? "(artwork url of t)" : "\"\""
+        let dur = player == "Spotify" ? "((duration of t) / 1000 as string)" : "(duration of t as string)"
+        let script = """
+        tell application "\(player)"
+          if player state is stopped then return ""
+          set t to current track
+          return (name of t) & "\(sep)" & (artist of t) & "\(sep)" & (album of t) & "\(sep)" & (player state as string) & "\(sep)" & (player position as string) & "\(sep)" & \(dur) & "\(sep)" & \(art)
+        end tell
+        """
         guard let out = osascript(script), !out.isEmpty else { return nil }
         let f = out.components(separatedBy: sep)
         guard f.count >= 7 else { return nil }
         let num = { (s: String) in Double(s.replacingOccurrences(of: ",", with: ".")) ?? 0 }
-        return Track(title: f[0], artist: f[1], album: f[2], playing: f[3] == "playing",
-                     position: num(f[4]), duration: num(f[5]), player: player, artworkURL: f[6])
+        return Track(title: f[0], artist: f[1], album: f[2], playing: f[3] == "playing", position: num(f[4]),
+                     duration: num(f[5]), player: player, bundle: player == "Spotify" ? "com.spotify.client" : "com.apple.Music",
+                     artworkURL: f[6])
     }
 
     private(set) static var lastError = ""
@@ -141,10 +275,9 @@ final class MediaMonitor {
         return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Opens Spotify if installed, else Music (used when tapping an idle now-playing widget).
     static func openPreferredPlayer(_ preferred: String?) {
         let ws = NSWorkspace.shared
-        let order = (preferred.map { [$0] } ?? []) + ["com.spotify.client", "com.apple.Music"]
+        let order = (preferred.map { [$0] } ?? []) + ["com.github.th-ch.youtube-music", "com.spotify.client", "com.apple.Music"]
         for b in order {
             let id = b == "Spotify" ? "com.spotify.client" : (b == "Music" ? "com.apple.Music" : b)
             if let url = ws.urlForApplication(withBundleIdentifier: id) {
@@ -152,6 +285,7 @@ final class MediaMonitor {
                 return
             }
         }
+        if let u = URL(string: "https://music.youtube.com") { ws.open(u) }
     }
 
     private func loadArtwork(for t: Track) {
@@ -164,24 +298,6 @@ final class MediaMonitor {
                 guard let data, let img = NSImage(data: data) else { return }
                 DispatchQueue.main.async { if self?.artworkKey == key { self?.artwork = img } }
             }.resume()
-        } else if t.player == "Music" {
-            let path = NSTemporaryDirectory() + "claudebar-artwork"
-            queue.async { [weak self] in
-                let ok = Self.osascript("""
-                tell application "Music"
-                  try
-                    set d to raw data of artwork 1 of current track
-                    set f to open for access (POSIX file "\(path)") with write permission
-                    set eof f to 0
-                    write d to f
-                    close access f
-                    return "ok"
-                  end try
-                end tell
-                """) == "ok"
-                let img = ok ? NSImage(contentsOfFile: path) : nil
-                DispatchQueue.main.async { if self?.artworkKey == key { self?.artwork = img } }
-            }
         }
     }
 
@@ -190,7 +306,7 @@ final class MediaMonitor {
     func demo() {
         if track == nil {
             track = Track(title: "Midnight Drive (Pixel Remix)", artist: "Neon Arcade", album: "Retro Waves", playing: true,
-                          position: 74, duration: 211, player: "Spotify", artworkURL: "", fetched: 0)
+                          position: 74, duration: 211, player: "YouTube Music", bundle: "com.github.th-ch.youtube-music", fetched: 0)
             artwork = MediaMonitor.demoArtwork()
         }
     }

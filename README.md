@@ -2,13 +2,13 @@
 
 <img src="docs/img/icon.png" width="120" alt="ClaudeBar app icon: pixel Clawd">
 
-# ClaudeBar: a Claude Code Touch Bar for MacBook Pro
+# ClaudeBar: Claude on your Touch Bar (or your notch)
 
-**Turn your MacBook Pro Touch Bar into a Claude Code dashboard.** An 8-bit Clawd reacts to whatever Claude is doing. You get live prompt status and "done" alerts, token usage, and your real plan limits. On top of that there are 49 widgets: now playing with a spinning vinyl, CPU, battery, weather, a pomodoro timer and more. It's all configured from one file.
+**Turn your MacBook's Touch Bar, or the notch on newer MacBooks, into a Claude dashboard.** An 8-bit Clawd reacts to whatever Claude is doing. You get live prompt status and "done" alerts, your real Claude plan limits, and a one-tap "Ask Claude" button. On top of that there are 50 widgets: now playing for **any** app (YouTube Music, YouTube, Spotify…) with a spinning vinyl, CPU, battery, weather, a focus timer and more. Customize it all in a visual editor.
 
 Free and open-source. A native Swift app that uses only a few percent of CPU. It's an alternative to MTMR, BetterTouchTool and Pock, built for people who code with Claude.
 
-[Install](#install) · [Widgets](#widgets) · [Customize](#customize) · [FAQ](#faq) · [Website](https://danielibraev.github.io/claude-touch-bar/)
+[Install](#install) · [Notch Macs](#no-touch-bar-the-notch-becomes-a-dynamic-island) · [Widgets](#widgets) · [Customize](#customize) · [Security](SECURITY.md) · [FAQ](#faq) · [Website](https://danielibraev.github.io/claude-touch-bar/)
 
 ![ClaudeBar running on a MacBook Pro Touch Bar: pixel Clawd walking while Claude Code works, then celebrating when the prompt is done](docs/img/claudebar.gif)
 
@@ -25,6 +25,23 @@ You send Claude a prompt and switch to another window. With ClaudeBar you stop a
 
 It still does everything the stock Touch Bar does (brightness, volume, mute, Esc) and a lot more.
 
+**Claude, not just Claude Code:**
+- Your plan limits are account-wide, so they count your Claude chats too.
+- `claude-app` opens the Claude app (or claude.ai) in one tap.
+- The live working / done / needs-you status covers every Claude Code session: terminal, VS Code, JetBrains, and the Claude desktop app's Code tab.
+
+## No Touch Bar? The notch becomes a Dynamic Island
+
+On 2021+ MacBooks with a notch (or any Mac without a Touch Bar), ClaudeBar runs as a **Dynamic Island** around the notch. It uses the same widgets and the same config.
+
+![ClaudeBar Dynamic Island on a notch MacBook: collapsed, prompt done, now playing, and expanded on hover](docs/img/island.png)
+
+- **Collapsed:** small wings either side of the notch show Clawd and the Claude spinner, a ✓ or a "!", or music bars.
+- **Peek:** it drops down for a few seconds when a prompt finishes, when Claude needs you, or when the song changes.
+- **Hover:** it expands into clickable rows of widgets (Claude status, now playing, output switcher, stats, focus timer, battery, toggles). Edit the rows in **Customize…**.
+
+It's on automatically on Macs without a Touch Bar; set `"island": {"mode": "on"}` to use both.
+
 ## Install
 
 Paste this into Terminal:
@@ -38,7 +55,21 @@ The installer:
 - adds two tiny Claude Code hooks, after backing up your settings
 - starts ClaudeBar now, and at every login
 
-**Always on:** if macOS takes the Touch Bar back (after sleep, lock, or a TouchBarServer restart), ClaudeBar reclaims it within 2 seconds. If the app ever crashes, it restarts automatically.
+**Always on:**
+- If macOS takes the Touch Bar back (after sleep, lock, or a TouchBarServer restart), ClaudeBar reclaims it within 2 seconds.
+- If the app ever crashes, it restarts automatically.
+- Turn on **Keep the Touch Bar awake** and macOS stops dimming it after a minute of not typing. It still sleeps with your screen.
+
+**Light:**
+
+| | |
+|---|---|
+| Download | ~1 MB |
+| On disk | 2.2 MB app + ~50 KB of data |
+| Memory | ~13 MB (music helper: 2 MB) |
+| CPU (2020 Intel i5) | ~5–6% of one core while Clawd animates; less on Apple Silicon. Set `"fps": 12` for even less |
+
+Animations pause whenever the bar isn't on screen. Music updates are pushed to it instead of polled.
 
 <details>
 <summary>Other ways to install</summary>
@@ -53,7 +84,7 @@ The installer:
 
 </details>
 
-**Requirements:** a MacBook Pro with a Touch Bar (2016–2022, Intel or Apple Silicon) on macOS 12 Monterey or later. Claude Code is optional; everything else works without it.
+**Requirements:** macOS 12 Monterey or later, Intel or Apple Silicon. It uses the Touch Bar on MacBook Pros that have one (2016–2022) and the notch / Dynamic Island everywhere else. Claude Code is optional; everything else works without it.
 
 ## Pages
 
@@ -78,7 +109,7 @@ Tap ▦ to switch pages. Every page is defined in your config, so you can rearra
 
 ## Widgets
 
-49 widgets, all functional. Each one accepts `width`, `priority` (`low`/`high`), `background`, and `tap` / `hold` [actions](#actions).
+50 widgets, all functional. Each one accepts `width`, `priority` (`low`/`high`), `background`, and `tap` / `hold` [actions](#actions).
 
 **Claude**
 
@@ -89,13 +120,14 @@ Tap ▦ to switch pages. Every page is defined in your config, so you can rearra
 | `claude-usage` | Tokens and prompts with a sparkline and plan-limit ring. Tap to cycle today / 5h / 7 days (`mode`) |
 | `claude-limits` | Your real 5-hour and weekly plan limits as bars, with reset countdowns |
 | `claude-sessions` | One dot per open session: orange = working, green = just finished, amber = needs you |
+| `claude-app` | **Ask Claude**: opens the Claude desktop app (or claude.ai). Hold for a new chat in the browser |
 | `claude-new` | Start a new `claude` session in Terminal (`dir`, `command`, `app`) |
 
 **Media**
 
 | Widget | What it does |
 |---|---|
-| `now-playing` | Spinning vinyl with album art, scrolling title and progress bar. Tap to play/pause (or open your player when nothing's on), swipe for next/previous, hold to open the player. Works with Spotify and Apple Music (`player` sets which one opens) |
+| `now-playing` | Spinning vinyl with album art, scrolling title and progress bar for **any app**: YouTube Music (web or desktop), YouTube in any browser, Spotify, Apple Music, Podcasts, VLC… Tap to play/pause, swipe for next/previous, hold to open the app that's playing |
 | `media-controls` | Previous / play-pause / next |
 | `visualizer` | Equalizer bars that dance while music plays |
 
@@ -118,7 +150,7 @@ Tap ▦ to switch pages. Every page is defined in your config, so you can rearra
 | `clock` | Time, date and battery (`format`, e.g. `"HH:mm:ss"`). Hold to show seconds |
 | `date` | A tiny calendar page |
 | `world-clock` | Another city's time with day/night icon (`timezone`, `label`) |
-| `pomodoro` | Focus timer with a progress ring (`minutes`). Tap to start/pause, hold to reset |
+| `pomodoro` | Focus timer (25 min by default, `minutes`). Tap to start/pause, hold to reset. Shows "Done! 🎉" and chimes at the end |
 | `stopwatch` | Tap to start/stop, hold to reset |
 | `calendar` | Your next event and a countdown, turning amber 5 min before |
 
@@ -151,13 +183,22 @@ Tap ▦ to switch pages. Every page is defined in your config, so you can rearra
 
 ## Customize
 
-Everything lives in **`~/.claudebar/config.json`** (menu bar Clawd → *Customize…*). Save the file and the Touch Bar reloads instantly. Comments and trailing commas are allowed.
+**The easy way:** click the Clawd in your menu bar → **Customize…**. A window opens where you:
+1. Pick a page (or a row of the notch island).
+2. **+ Add widget** from the catalog; drag to reorder; ✕ to remove.
+3. Click a widget to change its options (width, what tap / hold does, city for weather…).
+4. Set the general options: accent color, keep-awake, chime, Esc key, island mode.
+5. Watch the **live preview**, then hit **Save**. Your Touch Bar updates instantly.
+
+**The power-user way:** everything lives in **`~/.claudebar/config.json`** (menu → *Edit config.json*). Save the file and the bar reloads instantly. Comments and trailing commas are allowed. You can share your config file with friends.
 
 ```jsonc
 {
   "accent": "#D97757",            // highlight color
   "escButton": "auto",            // auto | always | never
-  "fps": 30,                      // animation frame rate
+  "fps": 20,                      // animation frame rate (12 = lightest)
+  "keepAwake": true,              // stop macOS dimming the Touch Bar while you use the Mac
+  "island": { "mode": "auto" },   // notch island: auto (no Touch Bar) | on | off
   "pages": [
     {
       "name": "main",
@@ -218,10 +259,11 @@ A widget is one small Swift class. Subclass `Widget`, draw in `draw(_:)`, and re
 | "Needs your permission" | A tiny hook (`~/.claudebar/hook.sh`) on Claude Code's `Notification` event |
 | Plan limits | Claude Code's statusline feed (`rate_limits`), saved by `~/.claudebar/statusline.sh`, which also gives terminal sessions a status line like `Opus · 5h 23% · 7d 41%` |
 | Token usage | Your local transcripts in `~/.claude/projects`, read incrementally |
-| Now playing | AppleScript to Spotify / Music (works on macOS 15.4+, where MediaRemote is locked down) |
+| Now playing | The system's Now Playing info (what Control Center shows), read by a tiny helper running inside Apple's `/usr/bin/perl`. On macOS 15.4+ only Apple-signed processes may read it. Falls back to AppleScript for Spotify / Music |
+| Keep awake | Reads the Touch Bar's dim level via `DFRBrightness` and restores it, only while your screen is on, unlocked and the lid is open |
 | Full-width Touch Bar | The same private `DFRFoundation` API that MTMR and Pock use |
 
-Nothing is sent anywhere. The only network calls come from the `weather` and `crypto` widgets, and only if you add them.
+Nothing is sent anywhere. The only network calls come from the `weather` and `crypto` widgets, and only if you add them. See [SECURITY.md](SECURITY.md) for exactly what it reads and changes, and how to verify downloads.
 
 ## FAQ
 
@@ -249,6 +291,12 @@ You'll only see each prompt if you use that widget.
 **Does it work without Claude Code?**
 Yes. Leave out the `claude*` widgets and it's a general-purpose Touch Bar customizer.
 
+**Will my Mac warn me it's malware?**
+No if you use the curl installer: curl downloads don't carry macOS's quarantine flag, and the installer checks the release's SHA-256 before installing. If you download the zip in a browser, macOS will say it's from an unidentified developer, because the app isn't notarized (that needs a paid Apple account). Right-click → **Open** once. It's MIT-licensed source you can read or build yourself; see [SECURITY.md](SECURITY.md).
+
+**Does it work for Claude chat or only Claude Code?**
+Both. The plan-limit ring and the `claude-app` button cover Claude as a whole. Live working / done / needs-you status tracks Claude Code sessions (terminal, IDEs and the desktop app's Code tab), because that's what exposes per-session status.
+
 **Is this made by Anthropic?**
 No. ClaudeBar is an independent fan project and isn't affiliated with or endorsed by Anthropic. Clawd and Claude are Anthropic's.
 
@@ -259,13 +307,15 @@ No. ClaudeBar is an independent fan project and isn't affiliated with or endorse
 ./build.sh                                # universal build
 build/ClaudeBar.app/Contents/MacOS/ClaudeBar --selftest      # renders every widget + tests every control, then restores them
 build/ClaudeBar.app/Contents/MacOS/ClaudeBar --list-widgets
+build/ClaudeBar.app/Contents/MacOS/ClaudeBar --island-demo    # try the notch island on any Mac
+build/ClaudeBar.app/Contents/MacOS/ClaudeBar --contact-sheet /tmp/all.png   # every widget, live data
 scripts/make-assets.sh                    # regenerate README screenshots/GIFs from demo data
 ```
 
-No Xcode project, no dependencies: about 3,800 lines of Swift in `Sources/`.
+No Xcode project, no dependencies: about 5,500 lines of Swift in `Sources/` plus a small Objective-C now-playing helper in `Helper/`.
 
 ---
 
-<sub>Keywords: MacBook Pro Touch Bar customization, custom Touch Bar app, Claude Code Touch Bar, Claude Code status, Clawd, Anthropic Claude, AI coding agent notifications, MTMR alternative, BetterTouchTool alternative, Pock alternative, Touch Bar widgets, now playing Touch Bar, Touch Bar Esc key, macOS Touch Bar app.</sub>
+<sub>Keywords: MacBook Pro Touch Bar customization, MacBook notch Dynamic Island app, NotchNook alternative, custom Touch Bar app, Claude Code Touch Bar, Claude Code status, Clawd, Anthropic Claude, AI coding agent notifications, MTMR alternative, BetterTouchTool alternative, Pock alternative, Touch Bar widgets, now playing Touch Bar, Touch Bar Esc key, macOS Touch Bar app.</sub>
 
 MIT License

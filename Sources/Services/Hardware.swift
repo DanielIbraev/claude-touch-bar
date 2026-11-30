@@ -69,11 +69,19 @@ enum Brightness {
         return unsafeBitCast(sym, to: Fn.self)(display, &v) == 0 ? v : nil
     }
 
+    private static let coreDisplay = dlopen("/System/Library/Frameworks/CoreDisplay.framework/CoreDisplay", RTLD_LAZY)
+
     static func set(_ value: Float) {
-        typealias Fn = @convention(c) (UInt32, Float) -> Int32
-        guard let h = ds, let sym = dlsym(h, "DisplayServicesSetBrightness") else { return }
         let v = min(1, max(0, value))
         let id = display
+        // "User" brightness is what the brightness keys set — auto-brightness learns from it instead of fighting it.
+        if let cd = coreDisplay, let sym = dlsym(cd, "CoreDisplay_Display_SetUserBrightness") {
+            typealias U = @convention(c) (UInt32, Double) -> Void
+            unsafeBitCast(sym, to: U.self)(id, Double(v))
+            return
+        }
+        typealias Fn = @convention(c) (UInt32, Float) -> Int32
+        guard let h = ds, let sym = dlsym(h, "DisplayServicesSetBrightness") else { return }
         _ = unsafeBitCast(sym, to: Fn.self)(id, v)
         // Tell the system so Control Center / Settings stay in sync.
         if let notify = dlsym(h, "DisplayServicesBrightnessChanged") {
@@ -193,6 +201,23 @@ enum SystemActions {
             return
         }
         run("/usr/bin/pmset", ["displaysleepnow"])
+    }
+
+    /// Whether a process with this exact name is running (no shell, no pgrep).
+    static func processRunning(_ name: String) -> Bool {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
+        var size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0 else { return false }
+        let count = size / MemoryLayout<kinfo_proc>.stride
+        var procs = [kinfo_proc](repeating: kinfo_proc(), count: count + 16)
+        size = procs.count * MemoryLayout<kinfo_proc>.stride
+        guard sysctl(&mib, 3, &procs, &size, nil, 0) == 0 else { return false }
+        for i in 0..<(size / MemoryLayout<kinfo_proc>.stride) {
+            var comm = procs[i].kp_proc.p_comm
+            let n = withUnsafeBytes(of: &comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            if n == name { return true }
+        }
+        return false
     }
 
     static func sleepDisplay() { run("/usr/bin/pmset", ["displaysleepnow"]) }
@@ -394,12 +419,20 @@ enum KeyboardLight {
         return unsafeBitCast(method_getImplementation(m), to: Fn.self)(c, sel, id)
     }
 
+    /// Manual brightness. macOS's "adjust keyboard brightness in low light" overrides manual values,
+    /// so (like System Settings) we switch it off when you set the level yourself.
     static func set(_ v: Float) {
         guard let c = client, let id = keyboardID else { return }
-        let sel = NSSelectorFromString("setBrightness:forKeyboard:")
-        guard let m = class_getInstanceMethod(type(of: c), sel) else { return }
-        typealias Fn = @convention(c) (AnyObject, Selector, Float, UInt64) -> ObjCBool
-        _ = unsafeBitCast(method_getImplementation(m), to: Fn.self)(c, sel, min(1, max(0, v)), id)
+        let autoSel = NSSelectorFromString("enableAutoBrightness:forKeyboard:")
+        if let m = class_getInstanceMethod(type(of: c), autoSel) {
+            typealias A = @convention(c) (AnyObject, Selector, ObjCBool, UInt64) -> ObjCBool
+            _ = unsafeBitCast(method_getImplementation(m), to: A.self)(c, autoSel, false, id)
+        }
+        let sel = NSSelectorFromString("setBrightness:fadeSpeed:commit:forKeyboard:")
+        if let m = class_getInstanceMethod(type(of: c), sel) {
+            typealias F = @convention(c) (AnyObject, Selector, Float, Int32, ObjCBool, UInt64) -> ObjCBool
+            _ = unsafeBitCast(method_getImplementation(m), to: F.self)(c, sel, min(1, max(0, v)), 0, true, id)
+        }
     }
 }
 
@@ -455,5 +488,63 @@ enum AudioDevices {
         if n.contains("display") || n.contains("hdmi") || n.contains("tv") { return "tv" }
         if n.contains("macbook") || n.contains("built-in") || n.contains("internal") { return "laptopcomputer" }
         return "hifispeaker.fill"
+    }
+}
+
+// MARK: - Touch Bar display power (keep it from dimming / sleeping)
+
+/// macOS dims the Touch Bar after ~1 min without keyboard/trackpad input and then turns it off.
+/// With "keepAwake" on, ClaudeBar undims it / turns it back on — but only while the screen
+/// itself is awake, unlocked and the lid is open, so it never lights up a sleeping Mac.
+enum TouchBarDisplay {
+    private static let lib = dlopen("/System/Library/PrivateFrameworks/DFRBrightness.framework/DFRBrightness", RTLD_LAZY)
+    private typealias Create = @convention(c) (UnsafeRawPointer?) -> UnsafeMutableRawPointer?
+    private typealias Get = @convention(c) (UnsafeMutableRawPointer) -> Int64
+    private typealias SetStep = @convention(c) (UnsafeMutableRawPointer, Int64) -> Int32
+    private typealias Act = @convention(c) (UnsafeMutableRawPointer) -> Int32
+
+    private static let client: UnsafeMutableRawPointer? = {
+        guard let lib, let s = dlsym(lib, "DFRBrightnessClientCreate") else { return nil }
+        return unsafeBitCast(s, to: Create.self)(nil)
+    }()
+
+    private static func fn<T>(_ name: String, _ t: T.Type) -> T? {
+        guard let lib, let s = dlsym(lib, name) else { return nil }
+        return unsafeBitCast(s, to: t)
+    }
+
+    static var available: Bool { client != nil }
+    /// 2 = on, 1 = off
+    static var state: Int64? { client.flatMap { c in fn("DFRBrightnessClientGetDisplayState", Get.self)?(c) } }
+    /// 1 = full brightness, higher = dimmed
+    static var dimStep: Int64? { client.flatMap { c in fn("DFRBrightnessClientGetDimmingStep", Get.self)?(c) } }
+
+    /// The Mac is in use: main display awake, screen unlocked, lid open.
+    static var macIsAwake: Bool {
+        if CGDisplayIsAsleep(CGMainDisplayID()) != 0 { return false }
+        if let s = CGSessionCopyCurrentDictionary() as? [String: Any] {
+            if (s["CGSSessionScreenIsLocked"] as? Bool) == true { return false }
+            if (s[kCGSessionOnConsoleKey as String] as? Bool) == false { return false }
+        }
+        let pm = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        defer { if pm != 0 { IOObjectRelease(pm) } }
+        if pm != 0, let clam = IORegistryEntryCreateCFProperty(pm, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? Bool, clam { return false }
+        return true
+    }
+
+    /// Call every couple of seconds while keepAwake is on. Returns true if it had to intervene.
+    @discardableResult
+    static func keepLit() -> Bool {
+        guard let c = client, macIsAwake else { return false }
+        var acted = false
+        if state == 1, let on = fn("DFRBrightnessClientDisplayTurnOn", Act.self) { _ = on(c); acted = true }
+        if let step = dimStep, step > 1, let set = fn("DFRBrightnessClientDisplaySetDimmingStep", SetStep.self) { _ = set(c, 1); acted = true }
+        return acted
+    }
+
+    /// Test hook: dim the bar (used by --selftest to prove keepLit() undims it).
+    static func dimForTest() {
+        if let c = client, let set = fn("DFRBrightnessClientDisplaySetDimmingStep", SetStep.self) { _ = set(c, 2) }
     }
 }

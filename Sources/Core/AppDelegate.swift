@@ -20,29 +20,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     private var minimized = false
     private var minimizedFor: pid_t?
     private var lastPresent = 0.0
+    private(set) var island: IslandController?
+    /// false on Macs without a Touch Bar (then ClaudeBar runs as a notch "Dynamic Island").
+    let hasTouchBar = SystemActions.processRunning("TouchBarServer")
+    private let islandDemo = CommandLine.arguments.contains("--island-demo")
 
     // MARK: Lifecycle
 
     func applicationDidFinishLaunching(_ note: Notification) {
         let me = NSRunningApplication.current
-        if NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").contains(where: { $0 != me }) {
+        if !islandDemo, NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").contains(where: { $0 != me }) {
             NSApp.terminate(nil)   // already running
             return
         }
         env.app = self
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
                                                      forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+        signal(SIGPIPE, SIG_IGN)   // a helper process going away must never take us down
         loadConfig()
-        setupTray()
-        setupMenuBar()
+        if hasTouchBar && !islandDemo { setupTray() }
+        if !islandDemo { setupMenuBar() }
+        startIsland()
 
         env.claude.onDone = { [weak self] _ in
             if self?.config.chime == true || UserDefaults.standard.bool(forKey: "chimeOnDone") { NSSound(named: "Glass")?.play() }
             self?.restoreIfMinimized()
+            self?.island?.peek(.claude, seconds: 5)
         }
         env.claude.onAttention = { [weak self] in
             if self?.config.chime == true || UserDefaults.standard.bool(forKey: "chimeOnDone") { NSSound(named: "Ping")?.play() }
             self?.restoreIfMinimized()
+            self?.island?.peek(.claude, seconds: 8)
         }
 
         schedule()
@@ -54,7 +62,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         }
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(wake), name: .init("com.apple.screenIsUnlocked"), object: nil)
 
-        present()
+        if hasTouchBar && !islandDemo { present() }
+    }
+
+    // MARK: Notch island
+
+    private func startIsland() {
+        let mode = (config.island["mode"] as? String) ?? "auto"
+        guard islandDemo || mode == "on" || (mode == "auto" && !hasTouchBar) else { island?.hide(); island = nil; return }
+        island?.hide()
+        let i = IslandController(env: env, config: config.island, simulate: islandDemo && IslandController.findNotch() == nil)
+        island = i
+        i.show()
+        if islandDemo {
+            // test hook: `notifyutil`-free way to drive the demo instance from a script
+            DistributedNotificationCenter.default().addObserver(forName: .init("com.claudebar.island-demo"), object: nil, queue: .main) { [weak self] n in
+                switch n.object as? String {
+                case "expand": self?.island?.force(.expanded)
+                case "peek": self?.island?.force(.peek, peek: .claude)
+                case "music": self?.island?.force(.peek, peek: .music)
+                case "quit": NSApp.terminate(nil)
+                case let cmd? where cmd.hasPrefix("click:"):
+                    self?.island?.force(.expanded)
+                    self?.island?.testClick(widget: String(cmd.dropFirst(6)))
+                default: self?.island?.force(.collapsed)
+                }
+            }
+        }
+        env.media.onTrackChange = { [weak self] t in
+            if let t, t.playing { self?.island?.peek(.music, seconds: 3) }
+        }
     }
 
     func applicationWillTerminate(_ note: Notification) {
@@ -129,6 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         if pages[currentPage] == nil || currentPage == Self.panelPage { currentPage = pageOrder.first ?? "main" }
         touchBar.defaultItemIdentifiers = pages[currentPage] ?? []
         if !minimized, lastPresent > 0 { present() }
+        if lastPresent > 0 || island != nil { startIsland() }
     }
 
     // MARK: Slider panels (tap brightness / volume)
@@ -147,11 +185,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
                       WidgetConfig(type: "mute"),
                       WidgetConfig(type: "output-device", options: ["width": 220])]
         default:
-            var extra: [WidgetConfig] = [WidgetConfig(type: "night-shift", options: ["width": 96])]
-            var w: CGFloat = 860 - escW
+            var extra: [WidgetConfig] = [WidgetConfig(type: "night-shift", options: ["width": 112])]
+            var w: CGFloat = 844 - escW
             if KeyboardLight.available {
-                extra.append(WidgetConfig(type: "keyboard-light", options: ["width": 180]))
-                w -= 188
+                extra.append(WidgetConfig(type: "keyboard-light", options: ["width": 200]))
+                w -= 208
             }
             items += [WidgetConfig(type: "brightness", options: ["width": w])] + extra
         }
@@ -220,6 +258,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     /// macOS takes the Touch Bar back after sleep, lock, or when TouchBarServer restarts.
     /// Every 2 s: if our bar isn't on screen and the user didn't ask to hide it, put it back.
     private func watchdog() {
+        guard hasTouchBar, !islandDemo else { return }
+        if config.keepAwake { TouchBarDisplay.keepLit() }
         guard !minimized else { return }
         let anyTouch = visibleWidgets.contains { $0.pressed }
         if !touchBar.isVisible, !anyTouch, CACurrentMediaTime() - lastPresent > 1.5 { present() }
@@ -243,7 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
 
     private func tick() {
         env.tick()
-        visibleWidgets.forEach { $0.update() }
+        if hasTouchBar, touchBar.isVisible { visibleWidgets.forEach { $0.update() } }
         if currentPage == Self.panelPage, Clock.t() - env.lastTouch > 4, !visibleWidgets.contains(where: { $0.pressed }) {
             showPage(returnPage)
         }
@@ -253,6 +293,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     }
 
     private func animateFrame() {
+        // Nothing to draw if the bar isn't on screen (asleep, minimized, no Touch Bar) — save the CPU.
+        guard hasTouchBar, !islandDemo, touchBar.isVisible else { return }
         frame &+= 1
         for w in visibleWidgets where w.wantsAnimation { w.animate(frame: frame) }
     }
@@ -273,14 +315,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         case "reload": loadConfig(); schedule()
         case "page": showPage(url.pathComponents.dropFirst().first ?? "main"); present()
         case "app-keys": minimize()
-        case "config": openConfig()
+        case "config", "customize": openCustomizer()
         case "panel": openPanel(url.pathComponents.dropFirst().first ?? "brightness"); present()
         case "brightness", "volume":
             if let v = url.pathComponents.dropFirst().first.flatMap(Float.init) {
                 let f = v > 1 ? v / 100 : v
                 if cmd == "brightness" { Brightness.set(f) } else { Volume.set(f) }
             }
-        case "hide-test": TouchBarPrivate.minimize(touchBar)   // simulate macOS stealing the bar (watchdog test)
+        case "island":
+            switch url.pathComponents.dropFirst().first ?? "" {
+            case "expand": island?.force(.expanded)
+            case "peek": island?.force(.peek, peek: .claude)
+            case "music": island?.force(.peek, peek: .music)
+            default: island?.force(.collapsed)
+            }
         default: NSLog("ClaudeBar: unknown URL \(s)")
         }
     }
@@ -310,7 +358,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         add("Show ClaudeBar on Touch Bar", #selector(present))
         add("Show App's Own Touch Bar Keys", #selector(menuMinimize))
         menu.addItem(.separator())
-        add("Customize… (edit config.json)", #selector(openConfig), ",")
+        add("Customize…", #selector(openCustomizer), ",")
+        add("Edit config.json (advanced)", #selector(openConfig))
         add("Reload Config", #selector(menuReload), "r")
         let chime = NSMenuItem(title: "Chime When Claude Finishes", action: #selector(toggleChime(_:)), keyEquivalent: "")
         chime.target = self
@@ -328,6 +377,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     @objc private func menuReload() { loadConfig(); schedule() }
     @objc private func rescan() { env.usage.refresh() }
     @objc func openConfig() { NSWorkspace.shared.open(AppConfig.url) }
+    @objc func openCustomizer() { CustomizerWindow.show() }
     @objc private func openGitHub() { NSWorkspace.shared.open(URL(string: "https://github.com/DanielIbraev/claude-touch-bar")!) }
     @objc private func toggleChime(_ sender: NSMenuItem) {
         let on = !UserDefaults.standard.bool(forKey: "chimeOnDone")

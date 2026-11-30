@@ -75,6 +75,110 @@ if let out = value("--render-social") {
     exit(0)
 }
 
+// Notch-island previews over a fake MacBook menu bar: ClaudeBar --render-island <dir>
+if let dir = value("--render-island") {
+    _ = NSApplication.shared
+    Clock.demoTime = 3.0
+    let env = Env()
+    env.system.demo(3); env.network.demo(3); env.media.demo()
+    let island = IslandController(env: env, config: [:], simulate: true)
+    let W: CGFloat = 900, notchW: CGFloat = 200, notchH: CGFloat = 32
+    let shots: [(String, IslandController.State, IslandController.PeekKind, Double)] = [
+        ("island-collapsed", .collapsed, .claude, 1.0), ("island-done", .peek, .claude, 4.5),
+        ("island-attention", .peek, .claude, 7.5), ("island-music", .peek, .music, 1.0), ("island-expanded", .expanded, .claude, 1.0),
+    ]
+    for (name, st, kind, t) in shots {
+        Clock.demoTime = t
+        island.setNotchForPreview(NSSize(width: notchW, height: notchH))
+        let (img, sz) = island.snapshot(st, peek: kind)
+        let H: CGFloat = max(230, sz.height + 40)
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(W * 2), pixelsHigh: Int(H * 2), bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        rep.size = NSSize(width: W, height: H)
+        NSGraphicsContext.saveGraphicsState()
+        let g = NSGraphicsContext(bitmapImageRep: rep)!
+        g.cgContext.translateBy(x: 0, y: H); g.cgContext.scaleBy(x: 1, y: -1)
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: g.cgContext, flipped: true)
+        // wallpaper + menu bar
+        NSGradient(colors: [Theme.rgb(0x3B2A5C), Theme.rgb(0x1E3A5F), Theme.rgb(0x0F2027)])?.draw(in: NSRect(x: 0, y: 0, width: W, height: H), angle: -70)
+        NSColor(white: 0, alpha: 0.35).setFill(); NSRect(x: 0, y: 0, width: W, height: notchH).fill()
+        drawText("  Finder   File   Edit   View   Go   Window   Help", font: .systemFont(ofSize: 13, weight: .semibold), color: .white,
+                 in: NSRect(x: 8, y: 7, width: 340, height: 18))
+        drawText("Mon 9:41", font: .systemFont(ofSize: 13, weight: .medium), color: .white, in: NSRect(x: W - 90, y: 7, width: 80, height: 18), align: .right)
+        for (i, sym) in ["magnifyingglass", "wifi", "battery.75"].enumerated() {
+            if let im = Theme.symbol(sym, size: 13, weight: .medium, color: .white) {
+                im.draw(in: NSRect(x: W - 200 + CGFloat(i) * 34, y: 16 - im.size.height / 2, width: im.size.width, height: im.size.height),
+                        from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            }
+        }
+        img.draw(in: NSRect(x: (W - sz.width) / 2, y: 0, width: sz.width, height: sz.height), from: .zero, operation: .sourceOver,
+                 fraction: 1, respectFlipped: true, hints: nil)
+        NSGraphicsContext.restoreGraphicsState()
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+        print("wrote \(dir)/\(name).png")
+    }
+    exit(0)
+}
+
+// Every widget on one sheet, using LIVE data (or --demo): ClaudeBar --contact-sheet out.png [--demo] [--scale 2]
+if let out = value("--contact-sheet") {
+    _ = NSApplication.shared
+    let demo = args.contains("--demo")
+    let env = Env()
+    if demo { Clock.demoTime = 2; env.system.demo(2); env.network.demo(2); env.media.demo() }
+    else { env.claude.poll(); env.system.sample(); env.network.sample(); usleep(400_000); env.system.sample(); env.network.sample(); env.media.poll() }
+    let items: [WidgetConfig] = Registry.all.map { w in
+        var o: [String: Any] = [:]
+        switch w.name {
+        case "script": o = ["command": "echo hello", "symbol": "terminal"]
+        case "weather": o = ["location": "Boston"]
+        case "app": o = ["app": "com.apple.finder"]
+        case "page": o = ["target": "tools"]
+        case "spacer": o = ["width": 20]
+        case "brightness", "volume", "keyboard-light": o = ["width": 160]
+        case "fkeys": o = ["width": 600]
+        default: break
+        }
+        return WidgetConfig(type: w.name, options: o)
+    }
+    let widgets = items.compactMap { Registry.make($0, env: env) }
+    // let async fetches (script/weather/crypto/adapter) land
+    widgets.forEach { $0.update() }
+    let until = Date().addingTimeInterval(demo ? 0 : 2.5)
+    while Date() < until { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+    let rowH: CGFloat = 38, labelW: CGFloat = 130
+    let W = labelW + 620, H = CGFloat(widgets.count) * rowH + 10
+    let scale: CGFloat = 2
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(W * scale), pixelsHigh: Int(H * scale), bitsPerSample: 8, samplesPerPixel: 4,
+                               hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    rep.size = NSSize(width: W, height: H)
+    let container = NSView(frame: NSRect(x: 0, y: 0, width: W, height: H))
+    NSGraphicsContext.saveGraphicsState()
+    let g = NSGraphicsContext(bitmapImageRep: rep)!
+    g.cgContext.translateBy(x: 0, y: H); g.cgContext.scaleBy(x: 1, y: -1)
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: g.cgContext, flipped: true)
+    NSColor.black.setFill(); NSRect(x: 0, y: 0, width: W, height: H).fill()
+    for (i, w) in widgets.enumerated() {
+        let y = 5 + CGFloat(i) * rowH
+        drawText(w.config.type, font: Theme.mono(11, .medium), color: Theme.dim, in: NSRect(x: 8, y: y + 9, width: labelW - 10, height: 15))
+        w.translatesAutoresizingMaskIntoConstraints = true
+        w.frame = NSRect(x: 0, y: 0, width: w.fixedWidth, height: 30)
+        container.addSubview(w)
+        w.update(); w.animate(frame: 1)
+        let wr = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(w.fixedWidth * scale), pixelsHigh: Int(30 * scale), bitsPerSample: 8,
+                                  samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        wr.size = NSSize(width: w.fixedWidth, height: 30)
+        w.subviews.forEach { $0.needsDisplay = true }
+        w.cacheDisplay(in: w.bounds, to: wr)
+        let img = NSImage(size: wr.size); img.addRepresentation(wr)
+        img.draw(in: NSRect(x: labelW, y: y, width: w.fixedWidth, height: 30), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+    print("wrote \(out) (\(widgets.count) widgets)")
+    exit(0)
+}
+
 if value("--render-preview") != nil || value("--render-frames") != nil {
     _ = NSApplication.shared
     Clock.demoTime = 0

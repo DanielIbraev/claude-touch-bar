@@ -114,7 +114,7 @@ final class Clawd {
             for i in 0..<3 {
                 let ph = (mt * 1.6 + Double(i) * 0.33).truncatingRemainder(dividingBy: 1)
                 guard ph < 0.6 else { continue }
-                let spots: [(CGFloat, CGFloat)] = [(17, 1), (17.5, 7.5), (15.5, -0.5)]
+                let spots: [(CGFloat, CGFloat)] = [(17, 1.5), (14.8, -0.6), (-0.6, 1.2)]
                 let (c, r) = spots[i]
                 let col = i == 1 ? Theme.cream : Theme.amber
                 epx(c, r - 1, 1, 3, col); epx(c - 1, r, 3, 1, col)

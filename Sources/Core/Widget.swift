@@ -62,11 +62,31 @@ class Widget: NSView {
     func update() { needsDisplay = true }
     func animate(frame: Int) { needsDisplay = true }
 
-    // MARK: Gestures
+    // MARK: Gestures — Touch Bar touches and (in the notch island) mouse clicks share one pipeline
 
     override func touchesBegan(with event: NSEvent) {
         guard let t = event.touches(matching: .began, in: self).first else { return }
-        let p = t.location(in: self)
+        beginGesture(t.location(in: self))
+    }
+
+    override func touchesMoved(with event: NSEvent) {
+        guard let t = event.touches(matching: .moved, in: self).first else { return }
+        moveGesture(t.location(in: self))
+    }
+
+    override func touchesEnded(with event: NSEvent) {
+        guard let t = event.touches(matching: .ended, in: self).first else { return }
+        endGesture(t.location(in: self))
+    }
+
+    override func touchesCancelled(with event: NSEvent) { cancelGesture() }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { beginGesture(convert(event.locationInWindow, from: nil)) }
+    override func mouseDragged(with event: NSEvent) { moveGesture(convert(event.locationInWindow, from: nil)) }
+    override func mouseUp(with event: NSEvent) { endGesture(convert(event.locationInWindow, from: nil)) }
+
+    private func beginGesture(_ p: NSPoint) {
         env.lastTouch = Clock.t()
         pressed = true
         touchStart = p
@@ -81,17 +101,13 @@ class Widget: NSView {
         touchDown(p)
     }
 
-    override func touchesMoved(with event: NSEvent) {
-        guard let t = event.touches(matching: .moved, in: self).first else { return }
-        let p = t.location(in: self)
+    private func moveGesture(_ p: NSPoint) {
         env.lastTouch = Clock.t()
         if abs(p.x - touchStart.x) > 10 { longPressWork?.cancel() }
         touchMoved(p)
     }
 
-    override func touchesEnded(with event: NSEvent) {
-        guard let t = event.touches(matching: .ended, in: self).first else { return }
-        let p = t.location(in: self)
+    private func endGesture(_ p: NSPoint) {
         env.lastTouch = Clock.t()
         pressed = false
         longPressWork?.cancel()
@@ -101,7 +117,7 @@ class Widget: NSView {
         if abs(dx) > 16 { swiped(dx) } else { tapped(at: p) }
     }
 
-    override func touchesCancelled(with event: NSEvent) {
+    private func cancelGesture() {
         pressed = false
         longPressWork?.cancel()
         touchUp(nil)
@@ -160,6 +176,7 @@ enum Registry {
         ("claude-usage", ClaudeUsageWidget.self, "Tokens + prompts with sparkline and plan-limit ring. Tap cycles today / 5h / 7 days"),
         ("claude-limits", ClaudeLimitsWidget.self, "Your real 5-hour and weekly plan limits as bars, with reset countdown"),
         ("claude-sessions", ClaudeSessionsWidget.self, "One dot per open session: orange = working, green = just finished, amber = needs you"),
+        ("claude-app", ClaudeAppWidget.self, "Ask Claude: opens the Claude app (or claude.ai). Hold for a new chat in your browser"),
         ("claude-new", ClaudeNewWidget.self, "Start a new Claude Code session in Terminal (option: dir, app)"),
         // Media
         ("now-playing", NowPlayingWidget.self, "Spinning vinyl with album art, scrolling title, progress. Tap play/pause, swipe next/prev"),

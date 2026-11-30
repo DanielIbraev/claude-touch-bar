@@ -15,9 +15,10 @@ You only need the Xcode Command Line Tools (`xcode-select --install`). There's n
 
 ```
 Sources/
-  Core/       App lifecycle, config parsing, Widget base class + registry, preview renderer
+  Core/       App lifecycle, config, Widget base class + registry, notch island, Customize window, previews, self-test
   Services/   Data sources: Claude sessions, token usage, CPU/battery/network, audio, media, keyboard
   Widgets/    Every widget, grouped by theme (Claude, media, controls, info) + the pixel Clawd
+Helper/       Now-playing adapter (runs inside /usr/bin/perl to read the system Now Playing info)
 scripts/      Claude Code hook + statusline, asset generator
 docs/         README images, showcase config, GitHub Pages site
 ```
@@ -47,6 +48,8 @@ Useful hooks:
 - Gestures: `swiped(_:)` and `defaultHold()`.
 - Shared data: `env.system`, `env.claude`, `env.media`, `env.usage`, `env.network`. Each is created lazily the first time a widget uses it.
 - Demo mode: check `Clock.isDemo` to return demo data, so `scripts/make-assets.sh` can render your widget.
+
+Your widget automatically works in the notch island too (it gets mouse clicks instead of touches), and it shows up in the **Customize…** window's catalog. Add its options to `WidgetOptions.specific` in `Customizer.swift` so people can edit them there.
 
 To preview without a Touch Bar:
 

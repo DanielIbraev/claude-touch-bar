@@ -50,8 +50,10 @@ struct AppConfig {
     var pages: [PageConfig] = []
     var accent: NSColor?
     var escButton = "auto"        // auto | always | never
-    var fps: Double = 30
+    var fps: Double = 20
     var chime = false
+    var keepAwake = false          // stop macOS dimming the Touch Bar while you're using the Mac
+    var island: [String: Any] = [:] // Dynamic-Island mode for notch Macs (see README)
 
     static var dir: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claudebar") }
     static var url: URL { dir.appendingPathComponent("config.json") }
@@ -80,8 +82,10 @@ struct AppConfig {
         var c = AppConfig()
         c.accent = (root["accent"] as? String).flatMap(Theme.hex)
         c.escButton = root["escButton"] as? String ?? "auto"
-        c.fps = min(60, max(5, (root["fps"] as? NSNumber)?.doubleValue ?? 30))
+        c.fps = min(60, max(5, (root["fps"] as? NSNumber)?.doubleValue ?? 20))
         c.chime = (root["chime"] as? NSNumber)?.boolValue ?? false
+        c.keepAwake = (root["keepAwake"] as? NSNumber)?.boolValue ?? false
+        c.island = root["island"] as? [String: Any] ?? [:]
         for p in root["pages"] as? [[String: Any]] ?? [] {
             let items = (p["items"] as? [Any] ?? []).compactMap(WidgetConfig.init)
             c.pages.append(PageConfig(name: p["name"] as? String ?? "page\(c.pages.count + 1)", items: items))
@@ -135,7 +139,8 @@ struct AppConfig {
     {
       "accent": "#D97757",
       "escButton": "auto",      // "auto" adds an Esc key on Macs without a physical one
-      "fps": 30,                // animation frame rate
+      "fps": 20,                // animation frame rate (12 = lightest, 30 = silkiest)
+      "keepAwake": false,       // true = never let macOS dim/turn off the Touch Bar while you use the Mac
       "pages": [
         {
           "name": "main",

@@ -33,7 +33,11 @@ class GaugeWidget: Widget {
 }
 
 final class CPUWidget: GaugeWidget {
-    override var label: String { topProcess.map { $0.uppercased() } ?? "CPU" }
+    // Name the busiest app only when the CPU is actually busy; otherwise just "CPU".
+    override var label: String {
+        guard value > 0.25, let p = topProcess, !p.isEmpty else { return "CPU" }
+        return p.count > 10 ? String(p.prefix(9)) + "…" : p
+    }
     override var value: Double { env.system.cpu }
     private var topProcess: String?
     private var lastCheck = -100.0
@@ -135,7 +139,7 @@ final class DiskWidget: GaugeWidget {
 }
 
 final class BatteryWidget: Widget {
-    override class var defaultWidth: CGFloat { 86 }
+    override class var defaultWidth: CGFloat { 100 }
     override func defaultTap(at p: NSPoint) { Actions.perform("url:x-apple.systempreferences:com.apple.Battery-Settings.extension", env: env) }
     override var wantsAnimation: Bool { env.system.charging }
     override func animate(frame: Int) { if frame % 3 == 0 { needsDisplay = true } }
@@ -290,9 +294,15 @@ final class PomodoroWidget: Widget {
         }
         panel()
         let shown = Clock.isDemo ? total * 0.62 : remaining
-        Ring.draw(center: NSPoint(x: 17, y: 15), radius: 9.5, value: 1 - shown / total, color: Theme.red)
-        drawText("🍅", font: Theme.font(9), color: .white, in: NSRect(x: 10.5, y: 8.5, width: 14, height: 13), align: .center)
-        twoLine(Fmt.clock(shown), running || Clock.isDemo ? "FOCUS" : (shown < total ? "PAUSED" : "TAP TO START"), x: 32)
+        let idle = !running && shown >= total && !Clock.isDemo
+        let c = NSPoint(x: 17, y: 15)
+        Ring.draw(center: c, radius: 9.5, value: idle ? 0 : 1 - shown / total, color: Theme.red)
+        icon(running || Clock.isDemo ? "timer" : "play.fill", size: running || Clock.isDemo ? 9 : 8, color: Theme.red, at: c)
+        if idle {
+            twoLine("\(Int(total / 60)) min", "FOCUS", x: 32)
+        } else {
+            twoLine(Fmt.clock(shown), running || Clock.isDemo ? "FOCUSING" : "PAUSED", x: 32)
+        }
     }
 }
 

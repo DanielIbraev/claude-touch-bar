@@ -14,23 +14,21 @@ final class NowPlayingWidget: Widget {
         let dt = t - lastT
         lastT = t
         if env.media.track?.playing == true { angle += CGFloat(dt) * 1.9 }   // ~33⅓ rpm-ish, slowed for the eye
+        // spin at half rate (plenty smooth for a 26-pt record); idle: once a second for the progress bar
         let animating = env.media.track?.playing == true || swipeFlash != nil
-        if animating || frame % 15 == 0 { needsDisplay = true }
+        if animating ? (Clock.isDemo || frame % 2 == 0) : frame % 24 == 0 { needsDisplay = true }
     }
 
     override func defaultTap(at p: NSPoint) {
         if env.media.needsPermission != nil {
             Actions.perform("url:x-apple.systempreferences:com.apple.preference.security?Privacy_Automation", env: env)
-        } else if env.media.track == nil {
+        } else if env.media.track == nil, !env.media.usingAdapter {
             MediaMonitor.openPreferredPlayer(config.string("player"))
         } else {
-            env.media.playPause()
+            env.media.playPause()   // with nothing loaded this resumes your last player
         }
     }
-    override func defaultHold() {
-        if let p = env.media.track?.player { SystemActions.run("/usr/bin/open", ["-a", p]) }
-        else { MediaMonitor.openPreferredPlayer(config.string("player")) }
-    }
+    override func defaultHold() { env.media.openPlayer() }
     override func swiped(_ dx: CGFloat) {
         if dx < 0 { env.media.next(); swipeFlash = ("forward.fill", Clock.t()) }
         else { env.media.previous(); swipeFlash = ("backward.fill", Clock.t()) }
@@ -48,7 +46,7 @@ final class NowPlayingWidget: Widget {
             return
         }
         guard let track = env.media.track else {
-            twoLine("Nothing playing", "tap to open your player", x: 36)
+            twoLine("Nothing playing", env.media.usingAdapter ? "any app · tap to resume" : "tap to open your player", x: 36)
             return
         }
 
@@ -81,7 +79,8 @@ final class NowPlayingWidget: Widget {
             drawText(track.title, font: titleFont, color: Theme.text, in: NSRect(x: tx, y: 2, width: tw, height: 15))
         }
         ctx.restoreGState()
-        drawText(track.artist, font: Theme.font(8.5, .medium), color: Theme.dim, in: NSRect(x: tx, y: 15.5, width: tw, height: 11))
+        let sub = track.artist.isEmpty ? track.player : (config.bool("showApp") == true ? "\(track.artist) · \(track.player)" : track.artist)
+        drawText(sub, font: Theme.font(8.5, .medium), color: Theme.dim, in: NSRect(x: tx, y: 15.5, width: tw, height: 11))
 
         // progress
         if track.duration > 0 {
@@ -132,7 +131,6 @@ final class NowPlayingWidget: Widget {
             art.draw(in: label, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
         } else {
             Theme.accent.setFill(); label.fill()
-            Theme.ink.setFill(); NSRect(x: -1, y: -6, width: 2, height: 4).fill()
         }
         ctx.restoreGState()
         // spindle

@@ -40,6 +40,10 @@ elif [ "$FROM_SOURCE" = 1 ]; then
 else
   say "Downloading the latest release…"
   curl -fsSL "https://github.com/$REPO/releases/latest/download/ClaudeBar.zip" -o "$TMP/ClaudeBar.zip" || die "Download failed"
+  if curl -fsSL "https://github.com/$REPO/releases/latest/download/ClaudeBar.zip.sha256" -o "$TMP/sum" 2>/dev/null; then
+    (cd "$TMP" && [ "$(shasum -a 256 ClaudeBar.zip | cut -d' ' -f1)" = "$(cut -d' ' -f1 sum)" ]) || die "Checksum mismatch — download corrupted, aborting."
+    say "Checksum verified"
+  fi
   ditto -x -k "$TMP/ClaudeBar.zip" "$TMP"
   APP_SRC="$TMP/ClaudeBar.app"
 fi
@@ -51,7 +55,6 @@ pkill -x ClaudeBar 2>/dev/null || true
 mkdir -p "$HOME/Applications" "$DATA"
 rm -rf "$DEST"
 ditto "$APP_SRC" "$DEST"
-xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
 cp "$DEST/Contents/Resources/scripts/hook.sh" "$DEST/Contents/Resources/scripts/statusline.sh" "$DATA/"
 chmod +x "$DATA/"*.sh
 

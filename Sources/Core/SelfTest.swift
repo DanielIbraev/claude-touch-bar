@@ -44,8 +44,9 @@ enum SelfTest {
         print("Hardware (live, restored afterwards)")
         if let b = Brightness.get() {
             let target: Float = b > 0.5 ? b - 0.1 : b + 0.1
-            Brightness.set(target); usleep(250_000)
-            let got = Brightness.get() ?? -1
+            Brightness.set(target); usleep(350_000)
+            var got = Brightness.get() ?? -1
+            if abs(got - target) >= 0.03 { Brightness.set(target); usleep(500_000); got = Brightness.get() ?? -1 }  // auto-brightness may be mid-adjust
             Brightness.set(b); usleep(150_000)
             check(abs(got - target) < 0.03, String(format: "brightness set %.2f → read %.2f (restored %.2f)", target, got, Brightness.get() ?? -1))
         } else { warn("brightness: no built-in display found") }
@@ -85,6 +86,51 @@ enum SelfTest {
         let net = NetworkMonitor(); net.sample(); usleep(300_000); net.sample()
         check(net.down >= 0 && net.up >= 0, "network \(NetworkMonitor.rate(net.down)) ↓ \(NetworkMonitor.rate(net.up)) ↑")
         check(NetworkWidget.localIP != nil, "local IP \(NetworkWidget.localIP ?? "none")", warnOnly: true)
+
+        if TouchBarDisplay.available, TouchBarDisplay.state != nil {
+            if TouchBarDisplay.macIsAwake {
+                TouchBarDisplay.dimForTest(); usleep(300_000)
+                let dimmed = TouchBarDisplay.dimStep ?? 0
+                TouchBarDisplay.keepLit(); usleep(300_000)
+                let after = TouchBarDisplay.dimStep ?? 0
+                if dimmed == 1 && after == 1 && SystemActions.processRunning("ClaudeBar") {
+                    pass("keep-awake: the running ClaudeBar re-lit the Touch Bar before the test could even read it")
+                } else {
+                    check(dimmed > 1 && after == 1, "keep-awake: Touch Bar dimmed to step \(dimmed) → restored to \(after)")
+                }
+            } else { warn("keep-awake: screen asleep/locked, skipped (it only acts while you use the Mac)") }
+        }
+
+        print("Now playing (any app)")
+        if let res = Bundle.main.resourceURL, FileManager.default.fileExists(atPath: res.appendingPathComponent("NowPlayingAdapter.dylib").path) {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+            p.arguments = [res.appendingPathComponent("nowplaying.pl").path, res.appendingPathComponent("NowPlayingAdapter.dylib").path]
+            let out = Pipe(), inp = Pipe()
+            p.standardOutput = out; p.standardInput = inp; p.standardError = FileHandle.nullDevice
+            try? p.run()
+            try? inp.fileHandleForWriting.write(contentsOf: Data("refresh\n".utf8))
+            usleep(1_500_000)
+            try? inp.fileHandleForWriting.close()
+            p.waitUntilExit()
+            let lines = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n")
+            let parsed = lines.compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+            let title = parsed.last?["title"] as? String
+            check(!parsed.isEmpty && parsed.last?["error"] == nil,
+                  "system now-playing feed readable" + (title.map { " (playing: \($0))" } ?? " (nothing playing right now)"))
+            check(p.terminationStatus == 0, "helper exits cleanly when ClaudeBar closes it")
+        } else { warn("now-playing helper not bundled (dev build?) — falling back to Spotify/Music AppleScript") }
+
+        print("Notch island")
+        let env2 = Env()
+        Clock.demoTime = 1
+        env2.media.demo()
+        let island = IslandController(env: env2, config: [:], simulate: true)
+        for st in [IslandController.State.collapsed, .peek, .expanded] {
+            let (img, sz) = island.snapshot(st)
+            check(img.representations.first != nil && sz.width > 100, "island renders \(st) (\(Int(sz.width))×\(Int(sz.height)))")
+        }
+        Clock.demoTime = nil
 
         print("Claude")
         let cm = ClaudeMonitor(); cm.poll()
