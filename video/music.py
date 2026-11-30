@@ -177,6 +177,7 @@ def load_wav(path):
             for j in range(int(len(xs) / ratio))]
 
 
+VGAIN = 1.0
 vo_dir = os.path.join(os.path.dirname(OUT) or ".", "vo")
 os.makedirs(vo_dir, exist_ok=True)
 lines = []
@@ -187,18 +188,36 @@ if os.path.exists(NARR) and "--no-voice" not in sys.argv:
         head, text = raw.split("|", 1)
         si, off = head.split()
         lines.append((scenes[int(si)]["start"] + float(off), text.strip()))
+
+# Voice: Kokoro (offline neural TTS, see video/tts_kokoro.py) when KOKORO_PY + KOKORO_DIR are set, else macOS `say`.
+KPY, KDIR = os.environ.get("KOKORO_PY"), os.environ.get("KOKORO_DIR")
+engine = ("kokoro:" + os.environ.get("KOKORO_VOICE", "af_heart") + ":" + os.environ.get("KOKORO_SPEED", "1.08")) if KPY and KDIR else "say:Samantha"
+paths = [os.path.join(vo_dir, "line%02d.wav" % k) for k in range(len(lines))]
+tag = lambda text: engine + "|" + text
+stale = [k for k, (_, text) in enumerate(lines)
+         if not (os.path.exists(paths[k]) and os.path.exists(paths[k] + ".txt") and open(paths[k] + ".txt").read() == tag(text))]
+if stale and engine.startswith("kokoro"):
+    jobs = os.path.join(vo_dir, "jobs.json")
+    json.dump([{"text": lines[k][1], "out": paths[k]} for k in stale], open(jobs, "w"))
+    subprocess.run([KPY, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tts_kokoro.py"), jobs], check=True, timeout=600)
+    for k in stale: open(paths[k] + ".txt", "w").write(tag(lines[k][1]))
+    stale = []
+for k in stale:
+    if say_line(lines[k][1], paths[k]): open(paths[k] + ".txt", "w").write(tag(lines[k][1]))
+
 cursor = 0.0
 spans = []
 for k, (t, text) in enumerate(lines):
-    path = os.path.join(vo_dir, "line%02d.wav" % k)
-    if not (os.path.exists(path) and os.path.exists(path + ".txt") and open(path + ".txt").read() == text):
-        if not say_line(text, path): continue
-        open(path + ".txt", "w").write(text)
+    path = paths[k]
+    if not os.path.exists(path): continue
     xs = load_wav(path)
+    while xs and abs(xs[0]) < 0.004: xs.pop(0)          # trim leading silence so lines land on cue
+    pk = max((abs(v) for v in xs), default=0)
+    if pk > 0: xs = [v * 0.85 / pk for v in xs]          # every line at the same level
     t = max(t, cursor + 0.12)                        # never talk over the previous line
     i0 = int(t * SR)
     for j, v in enumerate(xs):
-        if i0 + j < N: voice[i0 + j] += v * 0.95
+        if i0 + j < N: voice[i0 + j] += v * VGAIN
     cursor = t + len(xs) / SR
     spans.append((t, cursor))
     print("  vo %5.2f–%5.2f  %s" % (t, cursor, text))
