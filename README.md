@@ -15,11 +15,11 @@ Free · open source · 100% local (no accounts, no API keys, no internet) · abo
 
 </div>
 
-https://github.com/user-attachments/assets/e4319b53-79d1-43ce-bb33-0e0e851cca44
+https://github.com/user-attachments/assets/faf8dbf5-05a6-43cc-877f-9c53f6e76b4b
 
 <div align="center">
 
-<sub>Rendered frame by frame from the real app and its real editor, with a lo-fi chiptune made in code and a voice-over by macOS's built-in voice. Download it (plus a 4:5 cut) from the [latest release](https://github.com/DanielIbraev/claude-touch-bar/releases/latest), or see how it's made in [`video/`](video/).</sub>
+<sub>Rendered frame by frame from the real app and its real editor, with a lo-fi chiptune made in code and a voice-over by [Kokoro](https://github.com/hexgrad/kokoro), an open-source voice that runs offline. Download it (plus a 4:5 cut) from the [latest release](https://github.com/DanielIbraev/claude-touch-bar/releases/latest), or see how it's made in [`video/`](video/).</sub>
 
 ![When your Mac starts, Clawd puts on a hard hat and hammers your widgets into place](docs/img/intro.gif)
 <br><sub>Every time your Mac starts, Clawd puts on his hard hat and builds <i>your</i> layout: hammer, sparks, a little glow, then he hops into his seat (about 5 seconds; tap to skip).</sub>
