@@ -9,7 +9,7 @@ An 8-bit Clawd (Claude Code's mascot) lives on it and reacts to what Claude is d
 
 Free · open source · 100% local (no accounts, no API keys, no internet) · about 1 MB
 
-[Install](#install) · [Make it yours](#make-it-yours) · [Notch Macs](#no-touch-bar-the-notch-becomes-a-dynamic-island) · [Widgets](#all-48-widgets) · [Privacy](#private-by-design) · [FAQ](#faq) · [Website](https://danielibraev.github.io/claude-touch-bar/)
+[Install](#install) · [Make it yours](#make-it-yours) · [Tap to expand](#tap-anything-to-expand-it) · [Notch Macs](#no-touch-bar-the-notch-becomes-a-dynamic-island) · [Widgets](#all-48-widgets) · [Privacy](#private-by-design) · [FAQ](#faq) · [Website](https://danielibraev.github.io/claude-touch-bar/)
 
 **🎬 Watch it in 30 seconds** (sound on)
 
@@ -19,7 +19,7 @@ https://github.com/user-attachments/assets/8fe369e1-4729-4900-88a1-a01bbc2bdb3f
 
 <div align="center">
 
-<sub>Rendered frame by frame from the real app and its real editor, with an original chiptune made in code. Download it (plus a 4:5 cut) from the [latest release](https://github.com/DanielIbraev/claude-touch-bar/releases/latest), or see how it's made in [`video/`](video/).</sub>
+<sub>Rendered frame by frame from the real app and its real editor, with a lo-fi chiptune made in code and a voice-over by macOS's built-in voice. Download it (plus a 4:5 cut) from the [latest release](https://github.com/DanielIbraev/claude-touch-bar/releases/latest), or see how it's made in [`video/`](video/).</sub>
 
 ![When your Mac starts, Clawd puts on a hard hat and hammers your widgets into place](docs/img/intro.gif)
 <br><sub>Every time your Mac starts, Clawd puts on his hard hat and builds <i>your</i> layout: hammer, sparks, a little glow, then he hops into his seat (about 5 seconds; tap to skip).</sub>
@@ -36,8 +36,10 @@ https://github.com/user-attachments/assets/8fe369e1-4729-4900-88a1-a01bbc2bdb3f
   - He waves a red **!** when Claude needs your OK.
   - He naps when things are quiet.
 - ✅ **Know the moment Claude is done.** The bar flashes green: `✓ Done · your task · 1m 27s`. Tap it to jump back.
-- 📊 **See your Claude plan limits all the time**: how full your 5-hour window is and when it resets, plus the week. The numbers are exact when Claude Code reports them, and otherwise worked out on your Mac from your own history (marked ≈).
-- 🎵 **Now playing, from any app:** YouTube Music, YouTube in your browser, Spotify, Apple Music, Podcasts. It's shown on a spinning record; swipe to skip.
+- 📊 **See your Claude plan limits all the time**: how full your 5-hour window is and when it resets, plus when your week resets. The 5-hour % is the same number the Claude app shows, read from the Claude app's own files on your Mac (≈ when Claude Code has been busy since).
+- 🎵 **Now playing, from any app:** YouTube Music, YouTube in your browser, Spotify, Apple Music, Podcasts. It's shown on a spinning record: tap the record to pause, tap the title to jump to the app that's playing, swipe to skip.
+- 👆 **Tap anything to expand it:** volume becomes a DJ deck, the clock shows seconds, date and battery health, your limits show the full picture.
+- 🟧 **Poke Clawd** for sunglasses, waves, dance breaks, a coffee in the morning, a jam session when music's on… and tap him five times fast for a secret.
 - ☀️ 🔊 **Brightness and volume work like they always did.** Tap for a big slider, or press and slide.
 - 🔋 **Battery that says what it's doing:** "⚡ Charging", "Plugged in" or "3h 12m left".
 - ✨ **48 widgets in all:** a focus timer, world clock, next calendar event, CPU, Wi-Fi, dark mode, mic mute and more.
@@ -87,7 +89,23 @@ Everything updates on your Touch Bar instantly. There's no Save button, and **Un
 | **Tools** (tap ▦) | ![tools page](docs/img/tools.png) |
 | **System** | ![system page](docs/img/system.png) |
 | **Tap ☀︎** | ![brightness panel](docs/img/panel-brightness.png) |
-| **Tap 🔊** | ![volume panel](docs/img/panel-volume.png) |
+
+## Tap anything to expand it
+
+Widgets open into a full-width view, the way brightness does on the normal Touch Bar. A mini Clawd on the left reacts to what's on it. They close by themselves after a few seconds, or tap ✕.
+
+| Tap… | You get |
+|---|---|
+| **🔊 Volume** (or hold Now playing) | ![DJ board](docs/img/panel-dj.png) A DJ deck: the record spins with what's playing, play/skip, stereo meters, a master fader for your volume, mute, and which speakers or headphones you're using (tap to switch). |
+| **🕐 Clock, date or battery** | ![time panel](docs/img/panel-time.png) A big clock with live seconds, the full date, how far through the year you are, and battery health, cycle count, charger watts and temperature. |
+| **📊 Plan limits or usage** | ![usage panel](docs/img/panel-usage.png) Your 5-hour and weekly limits with exact reset times, where the number comes from, and today's tokens hour by hour. Tap the 5-hour side to refresh it from the Claude app. |
+| **CPU, memory, storage** | ![system panel](docs/img/panel-system.png) CPU with a graph and the busiest apps, memory, free space, network speed and your IP, and uptime. |
+
+### Meet the whole Clawd
+
+![Every Clawd mood: idle, working, happy, attention, sleepy, love, worried, dance, cool, wave, dizzy, party, jam, coffee, charged](docs/img/clawd-moods.png)
+
+Clawd mirrors Claude (working, done, needs you, napping), and when you tap him he picks something that fits the moment: he jams if music is playing, holds a coffee before 11 AM, glows when you're charging, and gets nervous when your 5-hour limit is nearly full. Tap three times fast and he gets dizzy; five times and it's a party.
 
 ## No Touch Bar? The notch becomes a Dynamic Island
 
@@ -147,14 +165,16 @@ No. It's free, and it only reads files Claude already keeps on your Mac.
 **My Touch Bar used to go dark after a minute.**
 Turn on **Keep Touch Bar on** in Customize. When macOS starts to dim it, ClaudeBar re-lights it within a quarter second. It still sleeps with your screen.
 
+**Brightness jumped back after I changed it.**
+Fixed in 1.5. ClaudeBar now sets the screen the same way System Settings does, so auto-brightness doesn't pull it back.
+
 **After closing the lid, my Touch Bar went back to normal.**
 Fixed in 1.4: after sleep, wake or unlock, ClaudeBar rebuilds its Touch Bar from scratch, because macOS drops the old one. Clicking **Show ClaudeBar** in the menu does the same.
 
 **How does it know my plan limits without going online?**
-1. Claude Code's terminal status line reports exact numbers; ClaudeBar uses them when they're fresh.
-2. Otherwise it reads your local transcripts: the 5-hour window starts with your first message and resets 5 hours later. The fill level is calibrated from the moments you actually hit your limit before.
-
-If there's no history yet, it shows usage and the reset time instead of a guess.
+1. **5-hour limit:** the Claude desktop app keeps the % it shows you in its own storage on your Mac. ClaudeBar reads that file (read-only, nothing is sent anywhere) and adds any Claude Code use since, marked ≈. Opening the Claude app refreshes it, and tapping the 5-hour side of the usage view does that for you.
+2. **Weekly limit:** the reset time comes from the same place. The Claude app doesn't save the weekly %, so ClaudeBar shows it only when Claude Code's terminal status line reports it, instead of guessing.
+3. With neither around, it works out the 5-hour window from your local transcripts and shows usage and the reset time.
 
 **Does it work with Claude chat or only Claude Code?**
 Both. Plan limits and the "Ask Claude" button cover Claude as a whole. The live "working / done / needs you" status comes from Claude Code (terminal, VS Code, or the Claude app's Code tab).
@@ -189,7 +209,7 @@ Everything Customize does is saved in `~/.claudebar/config.json` (menu → Custo
 ```bash
 open claudebar://customize     # open the editor
 open claudebar://page/system   # switch page
-open claudebar://panel/volume  # open the volume panel
+open claudebar://panel/dj      # open an expanded view: dj · time · usage · system · brightness · volume
 open claudebar://brightness/60 # set brightness / volume (0–100)
 open claudebar://intro         # replay the startup animation
 ```
@@ -198,7 +218,7 @@ open claudebar://intro         # replay the startup animation
 | Feature | Source |
 |---|---|
 | Claude status | `~/.claude/sessions/*.json`, plus a tiny hook for "needs your OK" |
-| Plan limits | Claude Code's statusline data when present; otherwise the 5-hour window and fill level worked out from your local transcripts and past limit events |
+| Plan limits | The Claude app's own local storage (5-hour % and reset times, read-only) and Claude Code's statusline data; otherwise the 5-hour window worked out from your local transcripts |
 | Usage | Your local transcripts |
 | Now playing | The system Now Playing feed, read by a small helper inside Apple's `/usr/bin/perl` (needed on macOS 15.4+) |
 | Full-width Touch Bar, brightness, dimming | Private macOS frameworks, the same ones MTMR and Pock use |

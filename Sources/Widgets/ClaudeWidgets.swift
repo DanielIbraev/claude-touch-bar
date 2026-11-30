@@ -10,6 +10,8 @@ final class ClaudeWidget: Widget {
 
     private let clawdView = ClawdView(frame: NSRect(x: 1, y: 0, width: 50, height: 30))
     private var tapMood: (Clawd.Mood, Double)?
+    private var quip: (String, Double)?
+    private let pokes = ClawdPokes()
     private var lastKind: ClaudeMonitor.Kind = .idle
     private var kindChangedAt = Clock.t()
     private var lastText = ""
@@ -103,7 +105,8 @@ final class ClaudeWidget: Widget {
         let s = env.claude.summary(now: Clock.date())
         if s.kind != lastKind { lastKind = s.kind; kindChangedAt = t }
         applyEffects(s.kind)
-        let text = s.title + s.subtitle
+        if let q = quip, t > q.1 { quip = nil }
+        let text = s.title + s.subtitle + (quip?.0 ?? "")
         if Clock.isDemo || text != lastText { lastText = text; needsDisplay = true }
     }
 
@@ -111,7 +114,10 @@ final class ClaudeWidget: Widget {
 
     override func defaultTap(at p: NSPoint) {
         if p.x < 50 {
-            tapMood = ([.love, .dance, .happy].randomElement()!, Clock.t() + 2.5)
+            let r = pokes.poke(env)
+            tapMood = (r.mood, r.until)
+            quip = (r.quip, r.until)
+            needsDisplay = true
         } else {
             SystemActions.activateOwner(of: env.claude.summary(now: Date()).focusPid)
         }
@@ -173,10 +179,47 @@ final class ClaudeWidget: Widget {
             case .idle: return (Theme.text, "")
             }
         }()
-        drawText(prefix + s.title, font: Theme.font(11.5, .semibold), color: color,
-                 in: NSRect(x: tx, y: 2.2, width: bounds.width - tx - 8, height: 15))
+        if let q = quip, t < q.1 {
+            drawText(q.0, font: Theme.font(11.5, .semibold), color: Theme.cream,
+                     in: NSRect(x: tx, y: 2.2, width: bounds.width - tx - 8, height: 15))
+        } else {
+            drawText(prefix + s.title, font: Theme.font(11.5, .semibold), color: color,
+                     in: NSRect(x: tx, y: 2.2, width: bounds.width - tx - 8, height: 15))
+        }
         drawText(s.subtitle, font: Theme.mono(9.5, .medium), color: Theme.dim,
                  in: NSRect(x: tx, y: 15.2, width: bounds.width - tx - 8, height: 13))
+    }
+}
+
+// MARK: - Poking Clawd
+
+/// What Clawd does when you tap him. Mostly random, but he notices what's going on:
+/// music playing, late nights, mornings, charging, a nearly-full plan. Tap fast for secrets.
+final class ClawdPokes {
+    private var taps: [Double] = []
+    private var last: Clawd.Mood?
+
+    /// Returns the mood, how long it lasts and a little line for widgets that have room for text.
+    func poke(_ env: Env) -> (mood: Clawd.Mood, until: Double, quip: String) {
+        let t = Clock.t()
+        taps = taps.filter { t - $0 < 2 } + [t]
+        if taps.count >= 5 { taps = []; return (.party, t + 4.5, "🎉 secret party unlocked!") }
+        if taps.count == 3 { return (.dizzy, t + 2.6, "whoa… the room is spinning") }
+        let hour = Calendar.current.component(.hour, from: Clock.date())
+        var pool: [(Clawd.Mood, String)] = [(.love, "hi friend ♥"), (.dance, "dance break!"), (.cool, "deal with it 😎"),
+                                             (.wave, "hey there! 👋"), (.happy, "you're doing great")]
+        if let tr = env.media.track, tr.playing {
+            pool += [(.jam, "this one slaps ♪ \(tr.title)"), (.jam, "♪ vibing to \(tr.artist.isEmpty ? tr.title : tr.artist)")]
+        }
+        if hour < 5 { pool += [(.sleepy, "it's \(hour == 0 ? 12 : hour) AM… bed soon?")] }
+        else if hour < 11 { pool += [(.coffee, "coffee first ☕"), (.coffee, "good morning!")] }
+        if env.system.charging, let b = env.system.battery { pool.append((.charged, "charging up ⚡ \(b)%")) }
+        if let p = Plan.status(env).five.pct, p >= 80 { pool.append((.worried, "5-hour limit at \(Int(p))%… pace yourself")) }
+        if env.system.cpu > 0.8 { pool.append((.worried, "your Mac is sweating: CPU \(Int(env.system.cpu * 100))%")) }
+        let choices = pool.filter { $0.0 != last }
+        let pick = (choices.isEmpty ? pool : choices).randomElement()!
+        last = pick.0
+        return (pick.0, t + 2.8, pick.1)
     }
 }
 
@@ -215,8 +258,11 @@ final class ClawdWidget: Widget {
     }
 
     static let moods: [String: Clawd.Mood] = ["idle": .idle, "working": .working, "happy": .happy, "attention": .attention,
-                                              "sleepy": .sleepy, "love": .love, "worried": .worried, "dance": .dance]
-    override func defaultTap(at p: NSPoint) { tapMood = ([.love, .dance].randomElement()!, Clock.t() + 2.5) }
+                                              "sleepy": .sleepy, "love": .love, "worried": .worried, "dance": .dance,
+                                              "cool": .cool, "wave": .wave, "dizzy": .dizzy, "party": .party, "jam": .jam,
+                                              "coffee": .coffee, "charged": .charged]
+    private let pokes = ClawdPokes()
+    override func defaultTap(at p: NSPoint) { let r = pokes.poke(env); tapMood = (r.mood, r.until) }
     override func defaultHold() { SystemActions.activateOwner(of: env.claude.summary(now: Date()).focusPid) }
     override func draw(_ dirtyRect: NSRect) { if config.bool("panel") == true { panel() } }
 }
@@ -236,8 +282,13 @@ final class ClaudeUsageWidget: Widget {
         }
     }
 
+    /// Tap opens the full usage view; swipe flips between today / 5 hours / 7 days.
     override func defaultTap(at p: NSPoint) {
-        mode = Mode(rawValue: (mode.rawValue + 1) % 3) ?? .today
+        env.usage.refresh()
+        if env.app?.expand("usage") != true { swiped(-1) }
+    }
+    override func swiped(_ dx: CGFloat) {
+        mode = Mode(rawValue: (mode.rawValue + (dx < 0 ? 1 : 2)) % 3) ?? .today
         needsDisplay = true
     }
 
@@ -283,8 +334,12 @@ enum Plan {
     static func status(_ env: Env) -> (five: UsageMonitor.Window, week: UsageMonitor.Window) {
         var f = env.usage.snapshot.five, w = env.usage.snapshot.seven
         if let l = env.claude.limits, Date().timeIntervalSince(l.updated) < 6 * 3600 {
-            if let p = l.fiveHour, let r = l.fiveHourReset, r > Date() { f.pct = p; f.approx = false; f.reset = r; f.active = true }
-            if let p = l.sevenDay, let r = l.sevenDayReset, r > Date() { w.pct = p; w.approx = false; w.reset = r; w.active = true }
+            if let p = l.fiveHour, let r = l.fiveHourReset, r > Date(), l.updated > (f.seen ?? .distantPast) {
+                f.pct = p; f.approx = false; f.reset = r; f.active = true; f.seen = l.updated; f.source = "Claude Code"
+            }
+            if let p = l.sevenDay, let r = l.sevenDayReset, r > Date() {
+                w.pct = p; w.approx = false; w.reset = r; w.active = true; w.seen = l.updated; w.source = "Claude Code"
+            }
         }
         return (f, w)
     }
@@ -298,7 +353,7 @@ enum Plan {
 
 final class ClaudeLimitsWidget: Widget {
     override class var defaultWidth: CGFloat { 150 }
-    override func defaultTap(at p: NSPoint) { env.usage.refresh() }
+    override func defaultTap(at p: NSPoint) { env.usage.refresh(); env.app?.expand("usage") }
 
     override func draw(_ dirtyRect: NSRect) {
         panel()
@@ -313,7 +368,11 @@ final class ClaudeLimitsWidget: Widget {
         Bar.draw(NSRect(x: 25, y: y + 3.5, width: bounds.width - 100, height: 4), value: win.pct == nil ? 0 : v, color: Theme.load(v))
         var txt = Plan.label(win)
         if !win.active && win.pct == nil { txt = env.usage.snapshot.ready ? fresh : "…" }
-        if let r = win.reset, r > Date() { txt += " · " + Fmt.countdown(r.timeIntervalSinceNow) }
+        if let r = win.reset, r > Date() {
+            // No exact % for the week: say when it resets instead of a number that could mislead.
+            txt = win.pct == nil && label == "WK" ? "resets " + Fmt.countdown(r.timeIntervalSinceNow)
+                                                  : txt + " · " + Fmt.countdown(r.timeIntervalSinceNow)
+        }
         drawText(txt, font: Theme.mono(8.5, .semibold), color: Theme.text,
                  in: NSRect(x: bounds.width - 72, y: y - 0.5, width: 67, height: 12), align: .right)
     }
@@ -378,18 +437,23 @@ final class ClaudeNewWidget: IconButtonWidget {
     override var customImage: NSImage? { Clawd.icon(height: 12) }
 
     override func defaultTap(at p: NSPoint) {
-        let dir = (config.string("dir") ?? "~").replacingOccurrences(of: "\"", with: "")
+        let dir = ((config.string("dir") ?? "~") as NSString).expandingTildeInPath
         let cmd = config.string("command") ?? "claude"
         let app = config.string("app") ?? "Terminal"
         if app == "Terminal" {
-            MediaMonitor.osascript("""
-            tell application "Terminal"
-              activate
-              do script "cd \(dir) && \(cmd)"
-            end tell
-            """)
+            // Shell-quote the folder (spaces, apostrophes), then escape for the AppleScript string.
+            let shell = "cd '" + dir.replacingOccurrences(of: "'", with: "'\\''") + "' && " + cmd
+            let script = shell.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            DispatchQueue.global(qos: .userInitiated).async {   // Terminal (and its permission prompt) can take a while
+                MediaMonitor.osascript("""
+                tell application "Terminal"
+                  activate
+                  do script "\(script)"
+                end tell
+                """)
+            }
         } else {
-            SystemActions.run("/usr/bin/open", ["-a", app, (dir as NSString).expandingTildeInPath])
+            SystemActions.run("/usr/bin/open", ["-a", app, dir])
         }
     }
 }

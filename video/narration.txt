@@ -1,0 +1,15 @@
+# Voice-over for the promo: one line per entry, "scene offset | text".
+# scene = index into the video's scenes (python3 video/music.py prints them), offset = seconds into that scene.
+# Spoken by macOS's built-in "Samantha" voice (say), so it's free and made on your Mac.
+0  0.15 | Got a MacBook? Use Claude?
+1  0.10 | Your Touch Bar is kinda useless.
+2  0.30 | Meet Clawd. Every time your Mac starts, he builds your bar.
+3  0.05 | He works when Claude works, and cheers when it's done.
+4  0.10 | Music from any app.
+5  0.05 | He waves when Claude needs you.
+6  0.05 | Battery, plan limits, focus. All at a glance.
+8  0.10 | Tap any widget and it opens up. A DJ deck. A big clock. Your full usage.
+11 0.30 | Make it yours in seconds. No code.
+12 0.10 | Forty-eight widgets.
+13 0.20 | No Touch Bar? It lives in your notch.
+14 0.30 | ClaudeBar. Free, open source, one line to install.

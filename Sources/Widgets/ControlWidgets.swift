@@ -130,7 +130,7 @@ class SliderWidget: Widget {
         defer { dragging = false; needsDisplay = true }
         guard p != nil, !moved, !held else { return }
         if compact {
-            if let k = panelKind { env.app?.openPanel(k) }
+            if let k = panelKind, env.app?.expand(k) != true { altAction() }   // no Touch Bar (notch island): mute / Night Shift
         } else if startX <= 28 {
             altAction()
         }
@@ -202,7 +202,7 @@ final class BrightnessWidget: SliderWidget {
 }
 
 final class VolumeWidget: SliderWidget {
-    override var panelKind: String? { "volume" }
+    override var panelKind: String? { "dj" }
     override var title: String { "Volume" }
     override func read() -> Float? { Clock.isDemo ? 0.45 : Volume.get() }
     override func write(_ v: Float) { Volume.set(v) }

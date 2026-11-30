@@ -232,6 +232,18 @@ final class CustomizerModel: ObservableObject {
     private var islandExtra: [String: Any] = [:]
     private var loading = false
     private var saveWork: DispatchWorkItem?
+    /// The settings file's modification date when we last loaded or saved it.
+    private(set) var syncedMtime: Date?
+
+    static func fileMtime() -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: AppConfig.url.path))?[.modificationDate] as? Date
+    }
+
+    /// Re-reads the file if someone (you, in a text editor) changed it since we last looked.
+    func reloadIfChangedOnDisk() {
+        guard saveWork == nil || saveWork!.isCancelled, Self.fileMtime() != syncedMtime else { return }
+        load()
+    }
     private var undoStack: [[EditablePage]] = []
 
     static let accents: [(String, String)] = [("Claude", "#D97757"), ("Ocean", "#4C9BFF"), ("Mint", "#3CCB8B"),
@@ -242,7 +254,15 @@ final class CustomizerModel: ObservableObject {
     func load() {
         loading = true
         defer { loading = false }
-        let (c, _) = AppConfig.load()
+        let (c, err) = AppConfig.load()
+        if err != nil {
+            // The file has a typo. Keep a copy before anything here overwrites it.
+            let bak = AppConfig.url.appendingPathExtension("bak")
+            try? FileManager.default.removeItem(at: bak)
+            try? FileManager.default.copyItem(at: AppConfig.url, to: bak)
+            DispatchQueue.main.async { [weak self] in self?.flash("Your settings file had a typo. Saved a copy as config.json.bak") }
+        }
+        syncedMtime = Self.fileMtime()
         accent = c.accent.map { Self.hex($0) } ?? "#D97757"
         keepAwake = c.keepAwake; chime = c.chime; boot = c.bootAnimation
         smooth = c.fps; escButton = c.escButton
@@ -367,7 +387,7 @@ final class CustomizerModel: ObservableObject {
         objectWillChange.send()
         saveWork?.cancel()
         let target = AppConfig.url      // a delayed save must land in the file it was made for
-        let w = DispatchWorkItem { [weak self] in self?.save(to: target) }
+        let w = DispatchWorkItem { [weak self] in self?.save(to: target); self?.saveWork = nil }
         saveWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: w)
     }
@@ -390,6 +410,7 @@ final class CustomizerModel: ObservableObject {
         guard let data = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) else { return }
         let header = "// ClaudeBar settings — made with Customize…  (every option: https://github.com/DanielIbraev/claude-touch-bar#customize)\n"
         try? (header + String(decoding: data, as: UTF8.self) + "\n").write(to: url, atomically: true, encoding: .utf8)
+        if url == AppConfig.url { syncedMtime = Self.fileMtime() }
     }
 }
 
@@ -768,10 +789,16 @@ struct Reorder: DropDelegate {
 
 final class CustomizerWindow {
     static var shared: NSWindow?
+    static var model: CustomizerModel?
+    private static var keyObserver: NSObjectProtocol?
 
     static func show() {
-        if let w = shared { w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
+        if let w = shared {
+            model?.reloadIfChangedOnDisk()
+            w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return
+        }
         let model = CustomizerModel()
+        Self.model = model
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760),
                          styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
                          backing: .buffered, defer: false)
@@ -782,6 +809,10 @@ final class CustomizerWindow {
         w.center()
         w.isReleasedWhenClosed = false
         shared = w
+        // Coming back from editing config.json by hand? Pick up those edits instead of saving over them.
+        keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w, queue: .main) { _ in
+            model.reloadIfChangedOnDisk()
+        }
         NSApp.activate(ignoringOtherApps: true)
         w.makeKeyAndOrderFront(nil)
     }

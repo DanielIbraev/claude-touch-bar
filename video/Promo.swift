@@ -157,12 +157,12 @@ let musicBar = PreviewBar(page: page(["page:tools", ["type": "claude-avatar", "w
                                       ["type": "brightness", "style": "compact"], ["type": "volume", "style": "compact"]]), env: Env())
 let s5 = Scene(t0, t0 + beat, clock: [(0, "12:00 PM")], captions: [(0, "Music from any app.")], sky: (0x1D3552, 0x3D6F94),
                cams: [Cam(t: 0, x0: -40, x1: 620)])
-s5.setup = { _ in Demo.now = date(12, 0); Demo.mood = "dance"; Demo.summary = { _ in summary(.idle, "", "") } }
+s5.setup = { _ in Demo.now = date(12, 0); Demo.mood = "jam"; Demo.summary = { _ in summary(.idle, "", "") } }
 s5.render = { t in barImage(musicBar, t) }
 scenes.append(s5); t0 = s5.end
 
 let askBar = PreviewBar(page: page(mainItems), env: Env())
-let s6 = Scene(t0, t0 + beat, clock: [(0, "2:15 PM")], captions: [(0, "Knows when Claude needs you.")], sky: (0x1C2E46, 0x34567A),
+let s6 = Scene(t0, t0 + 1.3, clock: [(0, "2:15 PM")], captions: [(0, "Knows when Claude needs you.")], sky: (0x1C2E46, 0x34567A),
                cams: [Cam(t: 0, x0: -40, x1: 470)])
 s6.setup = { _ in
     Demo.now = date(14, 15); Demo.mood = nil
@@ -174,20 +174,38 @@ scenes.append(s6); t0 = s6.end
 let battBar = PreviewBar(page: page(["page:tools", ["type": "claude-avatar", "width": 60], ["type": "battery", "width": 130],
                                      ["type": "claude-limits", "width": 160], ["type": "clock", "width": 82], "spacer",
                                      ["type": "brightness", "style": "compact"], ["type": "volume", "style": "compact"]]), env: Env())
-let s7 = Scene(t0, t0 + beat, clock: [(0, "4:40 PM")], captions: [(0, "⚡ Charging · plan limits · at a glance.")], sky: (0x34262C, 0x8A4A2F),
+let s7 = Scene(t0, t0 + 1.35, clock: [(0, "4:40 PM")], captions: [(0, "⚡ Charging · plan limits · at a glance.")], sky: (0x34262C, 0x8A4A2F),
                cams: [Cam(t: 0, x0: -50, x1: 520)])
-s7.setup = { _ in Demo.now = date(16, 40); Demo.battery = (31, true, true); Demo.mood = "happy"; Demo.summary = { _ in summary(.idle, "", "") } }
+s7.setup = { _ in Demo.now = date(16, 40); Demo.battery = (31, true, true); Demo.mood = "charged"; Demo.summary = { _ in summary(.idle, "", "") } }
 s7.render = { t in barImage(battBar, t) }
 scenes.append(s7); t0 = s7.end
 
 let focusBar = PreviewBar(page: page(["page:tools", ["type": "claude-avatar", "width": 60], ["type": "pomodoro", "width": 130],
                                       ["type": "clock", "width": 82], "spacer", ["type": "brightness", "style": "compact"],
                                       ["type": "volume", "style": "compact"]]), env: Env())
-let s8 = Scene(t0, t0 + beat, clock: [(0, "6:00 PM")], captions: [(0, "Focus timer: done 🎉")], sky: (0x351E2C, 0x96453A),
+let s8 = Scene(t0, t0 + 1.35, clock: [(0, "6:00 PM")], captions: [(0, "Focus timer: done 🎉")], sky: (0x351E2C, 0x96453A),
                cams: [Cam(t: 0, x0: -50, x1: 330)])
-s8.setup = { t in Demo.now = date(18, 0); Demo.battery = (64, true, true); Demo.pomodoro = t < 0.45 ? 0.85 + t / 3 : 1; Demo.mood = t < 0.45 ? "working" : "happy" }
+s8.setup = { t in Demo.now = date(18, 0); Demo.battery = (64, true, true); Demo.pomodoro = t < 0.45 ? 0.85 + t / 3 : 1; Demo.mood = t < 0.45 ? "working" : "party" }
 s8.render = { t in barImage(focusBar, t) }
 scenes.append(s8); t0 = s8.end
+
+// 4b · Tap to expand: each widget opens a full-width view
+let panelBeat = 1.45
+for (i, (kind, caption, clock, mood)) in [("dj", "Tap volume → a DJ deck 🎛", "8:10 PM", "jam"),
+                                         ("time", "Tap the clock → seconds, date, battery", "8:11 PM", nil),
+                                         ("usage", "Tap your limits → the full picture", "8:12 PM", nil)].enumerated() {
+    let items: [Any] = [["type": "page", "target": "__back", "symbol": "xmark"]] + AppDelegate.panelItems(kind, escW: 0).map { c in
+        var d: [String: Any] = ["type": c.type]; for (k, v) in c.options { d[k] = v }; return d }
+    let bar = PreviewBar(page: page(items), env: Env())
+    let sc = Scene(t0, t0 + panelBeat, clock: [(0, clock)], captions: [(0, caption)], sky: (0x241A2E, 0x4A2F55),
+                   cams: [Cam(t: 0, x0: -30, x1: 560), Cam(t: 0.25, x0: -30, x1: 560), Cam(t: panelBeat - 0.1, x0: 440, x1: 1030)])
+    sc.setup = { _ in
+        Demo.now = date(20, 10 + i); Demo.battery = (82, true, true); Demo.mood = mood; Demo.pomodoro = nil
+        Demo.summary = { _ in summary(.idle, "", "") }
+    }
+    sc.render = { t in barImage(bar, t) }
+    scenes.append(sc); t0 = sc.end
+}
 
 // 5 · The real editor (Customize window) — rendered live, driven by a script, Touch Bar updating underneath
 let s9 = Scene(t0, t0 + 5.6, clock: [], captions: [(0, "Make it yours in seconds."), (2.6, "Changes show up instantly.")],
@@ -216,7 +234,7 @@ s11.setup = { t in
 scenes.append(s11); t0 = s11.end
 
 // 8 · End card
-let s12 = Scene(t0, t0 + 3.4, clock: [], captions: [], sky: (0x1A1613, 0x2A1E18), cams: [])
+let s12 = Scene(t0, t0 + 4.0, clock: [], captions: [], sky: (0x1A1613, 0x2A1E18), cams: [])
 s12.special = "end"
 scenes.append(s12)
 

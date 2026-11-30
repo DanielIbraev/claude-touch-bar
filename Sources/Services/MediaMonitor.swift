@@ -57,8 +57,9 @@ final class MediaMonitor {
     // MARK: Controls
 
     func playPause() {
-        if usingAdapter { send(track == nil ? "play" : "toggle"); nudge { $0.playing.toggle() }; return }
-        if track == nil, runningPlayer == nil { Self.openPreferredPlayer(nil); return }
+        // With nothing loaded, a system "play" makes macOS launch Apple Music; open the player you actually use instead.
+        if track == nil { Self.openPreferredPlayer(nil); return }
+        if usingAdapter { send("toggle"); nudge { $0.playing.toggle() }; return }
         if !Keyboard.media(.playPause) { tell("playpause") }
         nudge { $0.playing.toggle() }
     }
@@ -75,7 +76,7 @@ final class MediaMonitor {
         refreshSoon()
     }
 
-    /// Bring the app that's playing to the front.
+    /// Bring the app that's playing to the front (or, with nothing playing, the one you used last).
     func openPlayer() {
         if let b = track?.bundle, !b.isEmpty, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: b) {
             NSWorkspace.shared.openApplication(at: url, configuration: .init())
@@ -125,7 +126,10 @@ final class MediaMonitor {
             DispatchQueue.main.async { self?.consume(d) }
         }
         p.terminationHandler = { [weak self] proc in
-            DispatchQueue.main.async { self?.adapterExited(proc.terminationStatus) }
+            DispatchQueue.main.async {
+                guard let self, proc === self.adapter else { return }   // an old helper exiting late isn't news
+                self.adapterExited(proc.terminationStatus)
+            }
         }
         do {
             try p.run()
@@ -143,7 +147,10 @@ final class MediaMonitor {
         adapterIn = nil
         adapterFailures += 1
         if adapterFailures < 3 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in _ = self?.startAdapter() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self, self.adapter == nil else { return }
+                _ = self.startAdapter()
+            }
         }
     }
 
@@ -172,6 +179,7 @@ final class MediaMonitor {
             return
         }
         let bundle = j["bundle"] as? String ?? ""
+        if !bundle.isEmpty, bundle != Self.lastPlayerBundle { Self.lastPlayerBundle = bundle }
         let t = Track(title: title,
                       artist: j["artist"] as? String ?? "",
                       album: j["album"] as? String ?? "",
@@ -278,11 +286,36 @@ final class MediaMonitor {
         return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// The app that last played something (remembered across launches), e.g. "com.google.Chrome".
+    static var lastPlayerBundle: String? {
+        get { UserDefaults.standard.string(forKey: "lastPlayerBundle") }
+        set { UserDefaults.standard.set(newValue, forKey: "lastPlayerBundle") }
+    }
+    static var lastPlayerName: String? { lastPlayerBundle.map(appName) }
+
+    private static let browsers: Set<String> = ["com.google.Chrome", "com.apple.Safari", "company.thebrowser.Browser", "com.brave.Browser",
+                                                "com.microsoft.edgemac", "org.mozilla.firefox", "com.operasoftware.Opera", "com.vivaldi.Vivaldi"]
+
+    /// Nothing playing: open what you used last; else a music app that's running or installed; else YouTube Music
+    /// in your browser. Apple Music only if it's the one you actually use.
     static func openPreferredPlayer(_ preferred: String?) {
         let ws = NSWorkspace.shared
-        let order = (preferred.map { [$0] } ?? []) + ["com.github.th-ch.youtube-music", "com.spotify.client", "com.apple.Music"]
-        for b in order {
-            let id = b == "Spotify" ? "com.spotify.client" : (b == "Music" ? "com.apple.Music" : b)
+        func alias(_ b: String) -> String { b == "Spotify" ? "com.spotify.client" : (b == "Music" ? "com.apple.Music" : b) }
+        let running = Set(ws.runningApplications.compactMap(\.bundleIdentifier))
+        let known = ["com.github.th-ch.youtube-music", "com.spotify.client", "com.tidal.desktop", "com.amazon.music"]
+        var order: [String] = []
+        if let p = preferred { order.append(alias(p)) }
+        if let last = lastPlayerBundle {
+            if browsers.contains(last) {
+                // Music was in a browser tab: bring the browser forward if it's open, else open YouTube Music.
+                if running.contains(last), let app = ws.runningApplications.first(where: { $0.bundleIdentifier == last }) {
+                    app.activate(options: [])
+                    return
+                }
+            } else { order.append(last) }
+        }
+        order += (known + ["com.apple.podcasts", "com.apple.Music"]).filter { running.contains($0) } + known
+        for id in order {
             if let url = ws.urlForApplication(withBundleIdentifier: id) {
                 ws.openApplication(at: url, configuration: .init())
                 return

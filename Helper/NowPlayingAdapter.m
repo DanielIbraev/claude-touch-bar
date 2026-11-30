@@ -116,7 +116,7 @@ static void readCommands(void) {
             else if ([cmd isEqualToString:@"toggle"]) code = 2;
             else if ([cmd isEqualToString:@"next"]) code = 4;
             else if ([cmd isEqualToString:@"prev"]) code = 5;
-            else if ([cmd isEqualToString:@"refresh"]) { emitNow(); continue; }
+            else if ([cmd isEqualToString:@"refresh"]) { lastLine = nil; emitNow(); continue; }   // always re-send, so a guessed state gets corrected
             if (code >= 0 && MRSendCommand) MRSendCommand(code, NULL);
             scheduleEmit();
         }

@@ -43,12 +43,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         startIsland()
 
         env.claude.onDone = { [weak self] _ in
-            if self?.config.chime == true || UserDefaults.standard.bool(forKey: "chimeOnDone") { NSSound(named: "Glass")?.play() }
+            if self?.config.chime == true { NSSound(named: "Glass")?.play() }
             self?.restoreIfMinimized()
             self?.island?.peek(.claude, seconds: 5)
         }
         env.claude.onAttention = { [weak self] in
-            if self?.config.chime == true || UserDefaults.standard.bool(forKey: "chimeOnDone") { NSSound(named: "Ping")?.play() }
+            if self?.config.chime == true { NSSound(named: "Ping")?.play() }
             self?.restoreIfMinimized()
             self?.island?.peek(.claude, seconds: 8)
         }
@@ -57,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
 
         let ws = NSWorkspace.shared.notificationCenter
         ws.addObserver(self, selector: #selector(appActivated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(wake), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         for n in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
             ws.addObserver(self, selector: #selector(wake), name: n, object: nil)
         }
@@ -159,6 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         let (c, err) = AppConfig.load()
         config = c
         configError = err
+        chimeItem?.state = c.chime ? .on : .off
         configMtime = (try? FileManager.default.attributesOfItem(atPath: AppConfig.url.path))?[.modificationDate] as? Date
         if let a = c.accent { Theme.accent = a }
         if let err { NSLog("ClaudeBar: \(err)"); notify("⚠️ \(err)") }
@@ -212,14 +213,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     // MARK: Slider panels (tap brightness / volume)
 
     private var returnPage = "main"
+    private weak var chimeItem: NSMenuItem?
     private static let panelPage = "__panel"
 
     /// Full-width control panel, like tapping brightness/volume on the stock Control Strip.
     /// Closes itself after 4 s without a touch.
+    /// Opens a widget's expanded view on the Touch Bar. Returns false where there's no Touch Bar
+    /// (e.g. in the notch island), so the widget can do its plain action instead.
+    @discardableResult func expand(_ kind: String) -> Bool {
+        guard hasTouchBar, !islandDemo else { return false }
+        openPanel(kind)
+        return true
+    }
+
+    /// Seconds without a touch before a panel closes itself.
+    private var panelTimeout: Double = 4
+
+    static func panelItems(_ kind: String, escW: CGFloat) -> [WidgetConfig] {
+        let full = 964 - escW
+        switch kind {
+        case "usage": return [WidgetConfig(type: "usage-panel", options: ["width": full])]
+        case "time": return [WidgetConfig(type: "time-panel", options: ["width": full])]
+        case "dj", "sound": return [WidgetConfig(type: "dj-board", options: ["width": full])]
+        case "system": return [WidgetConfig(type: "system-panel", options: ["width": full])]
+        default: return []
+        }
+    }
+
     func openPanel(_ kind: String) {
         let escW: CGFloat = (config.escButton == "always" || (config.escButton == "auto" && Self.needsEsc)) ? 60 : 0
         var items: [WidgetConfig] = [WidgetConfig(type: "page", options: ["target": "__back", "symbol": "xmark"])]
+        let expanded = Self.panelItems(kind, escW: escW)
+        panelTimeout = expanded.isEmpty ? 4 : 12
         switch kind {
+        case _ where !expanded.isEmpty:
+            items += expanded
         case "volume":
             items += [WidgetConfig(type: "volume", options: ["width": 640 - escW]),
                       WidgetConfig(type: "mute"),
@@ -234,6 +262,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             items += [WidgetConfig(type: "brightness", options: ["width": w])] + extra
         }
         if currentPage != Self.panelPage { returnPage = currentPage }
+        // drop widgets from a previous panel first (the Esc key reuses its id)
+        for id in pages[Self.panelPage] ?? [] { widgets[id] = nil }
         var ids: [NSTouchBarItem.Identifier] = []
         if escW > 0, let esc = Registry.make(WidgetConfig(type: "esc"), env: env) {
             let id = NSTouchBarItem.Identifier("claudebar.__panel.esc")
@@ -245,8 +275,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             widgets[id] = w
             ids.append(id)
         }
-        // drop widgets from a previous panel
-        for id in pages[Self.panelPage] ?? [] { widgets[id] = nil }
         pages[Self.panelPage] = ids
         env.lastTouch = Clock.t()
         showPage(Self.panelPage)
@@ -337,6 +365,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
 
     private var wakePending = false
 
+    /// Displays changed (lid closed, monitor plugged in): re-seat the notch island, then do the wake routine.
+    @objc private func screensChanged() {
+        if island != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.startIsland() } }
+        wake()
+    }
+
     @objc private func wake() {
         guard !wakePending else { return }   // several wake/unlock notifications arrive together
         wakePending = true
@@ -357,7 +391,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     private func tick() {
         env.tick()
         if hasTouchBar, touchBar.isVisible { visibleWidgets.forEach { $0.update() } }
-        if currentPage == Self.panelPage, Clock.t() - env.lastTouch > 4, !visibleWidgets.contains(where: { $0.pressed }) {
+        if currentPage == Self.panelPage, Clock.t() - env.lastTouch > panelTimeout, !visibleWidgets.contains(where: { $0.pressed }) {
             showPage(returnPage)
         }
         // hot-reload config.json
@@ -436,8 +470,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         add("Edit config.json (advanced)", #selector(openConfig))
         add("Reload Config", #selector(menuReload), "r")
         let chime = NSMenuItem(title: "Chime When Claude Finishes", action: #selector(toggleChime(_:)), keyEquivalent: "")
+        chimeItem = chime
         chime.target = self
-        chime.state = UserDefaults.standard.bool(forKey: "chimeOnDone") ? .on : .off
+        chime.state = config.chime ? .on : .off
         menu.addItem(chime)
         add("Recount Claude Usage", #selector(rescan))
         add("Replay Intro", #selector(playIntro))
@@ -455,10 +490,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     @objc func openCustomizer() { CustomizerWindow.show() }
     @objc private func openGitHub() { NSWorkspace.shared.open(URL(string: "https://github.com/DanielIbraev/claude-touch-bar")!) }
     @objc private func toggleChime(_ sender: NSMenuItem) {
-        let on = !UserDefaults.standard.bool(forKey: "chimeOnDone")
-        UserDefaults.standard.set(on, forKey: "chimeOnDone")
-        sender.state = on ? .on : .off
-        if on { NSSound(named: "Glass")?.play() }
+        // One switch: the same "chime" setting Customize… shows. Never write over a file we couldn't read.
+        guard AppConfig.load().1 == nil else { openCustomizer(); return }
+        let m = CustomizerWindow.model ?? CustomizerModel()
+        m.chime.toggle()
+        m.flush()
+        sender.state = m.chime ? .on : .off
+        if m.chime { NSSound(named: "Glass")?.play() }
     }
 }
 

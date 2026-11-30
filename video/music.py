@@ -1,133 +1,225 @@
 #!/usr/bin/env python3
-"""Original 8-bit soundtrack + sound effects for the ClaudeBar promo, synthesised from scratch
-(square/triangle/sine waves + noise, Python standard library only). Every effect is synced to the
-video through the timeline the renderer exports (scene starts, hammer hits, clicks…).
+"""Soundtrack for the ClaudeBar promo, made from scratch with the Python standard library:
 
-    python3 video/music.py build/video/timeline.json out.wav
+  * a chill lo-fi chiptune bed (soft triangle bass, mellow pulse chords, gentle drums, vinyl crackle),
+  * soft retro sound effects synced to the video (hammer clinks, clicks, blips),
+  * a voice-over spoken by macOS's built-in voice (`say`), with the music ducking under it.
+
+    python3 video/music.py build/video/timeline.json out.wav [video/narration.txt]
 """
-import json, math, random, struct, sys, wave
+import json, math, os, random, struct, subprocess, sys, wave
 
 tl = json.load(open(sys.argv[1]))
 OUT = sys.argv[2] if len(sys.argv) > 2 else "soundtrack.wav"
+NARR = sys.argv[3] if len(sys.argv) > 3 else os.path.join(os.path.dirname(__file__), "narration.txt")
 SR = 44100
 LEN = tl["total"]
 N = int(SR * LEN)
-mix = [0.0] * N
-random.seed(11)
-S = {s["kind"]: s for s in tl["scenes"]}
-bars = [s for s in tl["scenes"] if s["kind"] == "bar"]          # build, then the montage beats
-build, montage = bars[0], bars[1:]
+music = [0.0] * N
+sfx = [0.0] * N
+voice = [0.0] * N
+random.seed(7)
+scenes = tl["scenes"]
+S = {}
+for s in scenes: S.setdefault(s["kind"], s)
 
 
 def freq(n):
     return 440.0 * 2 ** ((n - 69) / 12)
 
 
-def add(start, dur, note, vol, w="square", duty=0.25, attack=0.004, release=0.06, vib=0.0, slide=0.0):
+def add(buf, start, dur, note, vol, w="square", duty=0.25, attack=0.004, release=0.06, vib=0.0, slide=0.0):
     f0 = freq(note); i0 = int(start * SR); phase = 0.0
     for k in range(int((dur + release) * SR)):
         i = i0 + k
         if i < 0: continue
         if i >= N: break
         t = k / SR
-        f = f0 * (1 + vib * math.sin(2 * math.pi * 6 * t)) * (2 ** (slide * t))
+        f = f0 * (1 + vib * math.sin(2 * math.pi * 5 * t)) * (2 ** (slide * t))
         phase = (phase + f / SR) % 1.0
-        s = (1.0 if phase < duty else -1.0) if w == "square" else (4 * abs(phase - 0.5) - 1 if w == "triangle" else math.sin(2 * math.pi * phase))
-        env = min(1.0, t / attack) if t < attack else (1.0 if t < dur else max(0.0, 1 - (t - dur) / release))
-        mix[i] += s * env * vol
+        if w == "square": s = 1.0 if phase < duty else -1.0
+        elif w == "triangle": s = 4 * abs(phase - 0.5) - 1
+        else: s = math.sin(2 * math.pi * phase)
+        env = t / attack if t < attack else (1.0 if t < dur else max(0.0, 1 - (t - dur) / release))
+        buf[i] += s * env * vol
 
 
-def noise(start, dur, vol, decay=30.0):
+def noise(buf, start, dur, vol, decay=30.0):
     i0 = int(start * SR)
     for k in range(int(dur * SR)):
         i = i0 + k
-        if 0 <= i < N:
-            mix[i] += (random.random() * 2 - 1) * vol * math.exp(-decay * k / SR)
+        if 0 <= i < N: buf[i] += (random.random() * 2 - 1) * vol * math.exp(-decay * k / SR)
 
 
-BEAT = 60 / 128
-CHORDS = [(45, [57, 60, 64, 69]), (41, [53, 57, 60, 65]), (48, [60, 64, 67, 72]), (43, [55, 59, 62, 67])]   # Am F C G
+# ---------------------------------------------------------------- music bed: lo-fi, 84 BPM, swung
+BPM = 84
+BEAT = 60 / BPM
+# Fmaj7 · Em7 · Dm7 · Cmaj7 (a lazy descending loop)
+CHORDS = [(41, [57, 60, 64, 65]), (40, [55, 59, 62, 64]), (38, [53, 57, 60, 62]), (36, [52, 55, 59, 60])]
+MELODY = [76, None, 74, 72, None, 69, 72, None, 74, None, 72, 69, 67, None, 69, None]   # one note per 8th, gentle
 
 
-def groove(t0, t1, bass=True, drums=True, arp=0.045, lead=False):
-    step, t, i = BEAT / 2, t0, 0
+def bed(t0, t1, drums=True, melody=True, level=1.0):
+    bar = BEAT * 4
+    t = t0
     while t < t1 - 1e-6:
-        root, tones = CHORDS[int((t - t0) / (BEAT * 4)) % 4]
-        add(t, step * 0.7, tones[i % 4] + 12, arp, "square", duty=0.125, release=0.025)
-        if bass and i % 2 == 0: add(t, step * 1.5, root, 0.12, "triangle", release=0.03)
-        if drums:
-            if i % 4 == 0: noise(t, 0.14, 0.09, decay=22); add(t, 0.06, 36, 0.12, "sine", slide=-3)   # kick
-            if i % 4 == 2: noise(t, 0.12, 0.06, decay=35)                                           # snare-ish
-            if i % 2 == 1: noise(t, 0.04, 0.025, decay=120)                                         # hat
-        if lead and i % 2 == 0:
-            mel = [76, 79, 81, 84, 81, 79, 76, 72]
-            add(t, step * 0.9, mel[(i // 2) % 8], 0.04, "square", duty=0.5, vib=0.005)
-        t += step; i += 1
+        ci = int(round((t - t0) / bar)) % 4
+        root, tones = CHORDS[ci]
+        span = min(bar, t1 - t)
+        # soft chord pad: low-duty pulses, slow attack
+        for n in tones:
+            add(music, t, span * 0.92, n, 0.018 * level, "square", duty=0.125, attack=0.08, release=0.35)
+        # triangle bass on 1 and the "and" of 3
+        add(music, t, BEAT * 1.6, root, 0.13 * level, "triangle", attack=0.01, release=0.12)
+        if span > BEAT * 2.5: add(music, t + BEAT * 2.5, BEAT * 1.2, root + 7, 0.09 * level, "triangle", release=0.1)
+        for b in range(4):
+            bt = t + b * BEAT
+            if bt >= t1: break
+            if drums:
+                if b in (0, 2): add(music, bt, 0.09, 33, 0.16 * level, "sine", attack=0.002, release=0.08, slide=-2.5)   # warm kick
+                if b in (1, 3): noise(music, bt, 0.10, 0.035 * level, decay=40)                                         # brushed snare
+                for h in (0, 1):                                                                                        # swung hats
+                    noise(music, bt + h * BEAT * 0.62, 0.03, 0.012 * level, decay=160)
+            if melody:
+                for h in (0, 1):
+                    n = MELODY[(int(round((bt - t0) / BEAT)) * 2 + h) % len(MELODY)]
+                    if n: add(music, bt + h * BEAT * 0.62, BEAT * 0.5, n, 0.022 * level, "triangle", attack=0.02, release=0.25, vib=0.004)
+        t += bar
 
 
-def blip(t, n=84, v=0.06): add(t, 0.04, n, v, "square", duty=0.5, release=0.015)
-def jingle(t, ns, step=0.08, v=0.08):
-    for j, n in enumerate(ns): add(t + j * step, step * 0.9, n, v, "square", duty=0.25, release=0.05)
+def blip(t, n=84, v=0.03): add(sfx, t, 0.035, n, v, "square", duty=0.5, release=0.02)
+def chime(t, ns, step=0.08, v=0.035):
+    for j, n in enumerate(ns): add(sfx, t + j * step, step * 1.4, n, v, "triangle", release=0.25)
 
 
-# ---- hook: typing blips + a soft pad ----
-for j in range(len("Got a MacBook?")): blip(0.15 + j / 22, 88 + (j % 3) * 2, 0.035)
-for j in range(len("Use Claude?")): blip(1.15 + j / 22, 91 + (j % 3) * 2, 0.035)
-add(0.0, 2.3, 57, 0.03, "triangle", release=0.3)
+hook, before = scenes[0], scenes[1]
+build = scenes[2]
+end = S["end"]
 
-# ---- before: a deflated "meh", then glitch ----
-b = S["before"]["start"]
-add(b + 0.9, 0.22, 55, 0.06, "square", duty=0.5, vib=0.03); add(b + 1.15, 0.45, 53, 0.06, "square", duty=0.5, vib=0.03, slide=-0.4)
-for k in range(10): noise(b + 1.55 + k * 0.045, 0.04, 0.08, decay=60); blip(b + 1.55 + k * 0.045, random.choice([40, 52, 64, 76, 88]), 0.04)
+# ---- hook + before: just a warm pad and soft typing; a little "meh" ----
+add(music, 0.0, before["end"] - 0.2, 53, 0.04, "triangle", attack=0.6, release=0.6)
+add(music, 0.0, before["end"] - 0.2, 60, 0.02, "triangle", attack=0.8, release=0.6)
+for j in range(len("Got a MacBook?")): blip(0.15 + j / 22, 88 + (j % 3) * 2, 0.014)
+for j in range(len("Use Claude?")): blip(1.15 + j / 22, 91 + (j % 3) * 2, 0.014)
+b = before["start"]
+add(sfx, b + 1.1, 0.4, 55, 0.025, "square", duty=0.5, vib=0.02, slide=-0.35)
+for k in range(5): noise(sfx, b + 1.6 + k * 0.05, 0.03, 0.025, decay=70)
 
-# ---- build: groove kicks in; hammer clinks; glow shimmer; landing boing ----
-groove(build["start"], build["end"], arp=0.035)
+# ---- the bed runs from Clawd's build to the end card ----
+bed(build["start"], end["start"] + 0.2, drums=True, melody=False, level=0.8)
+
+# ---- build: soft wooden clinks, a glow shimmer, a little boing on landing ----
 for t in tl["impacts"]:
-    add(t, 0.03, 96, 0.07, "square", duty=0.5, release=0.04); noise(t, 0.05, 0.07, decay=80)      # clink
-for j, n in enumerate([72, 76, 79, 84, 88, 91]): add(tl["glow"] + j * 0.06, 0.12, n, 0.05, "sine", release=0.2)
-add(tl["land"], 0.12, 60, 0.08, "square", duty=0.5, slide=2.5)                                    # boing
-jingle(tl["land"] + 0.12, [72, 79, 84], step=0.07, v=0.06)
+    add(sfx, t, 0.02, 91, 0.028, "triangle", release=0.06); noise(sfx, t, 0.03, 0.03, decay=110)
+for j, n in enumerate([72, 76, 79, 84, 88]): add(sfx, tl["glow"] + j * 0.07, 0.1, n, 0.022, "sine", release=0.3)
+add(sfx, tl["land"], 0.1, 62, 0.035, "triangle", slide=2.0)
+chime(tl["land"] + 0.12, [72, 79, 84], step=0.08, v=0.03)
 
-# ---- montage: full groove + lead; one sting per beat ----
-groove(montage[0]["start"], montage[-1]["end"], lead=True, arp=0.05)
-for s in montage: blip(s["start"], 88, 0.045); blip(s["start"] + 0.05, 91, 0.04)                 # clock flip
-done = montage[0]["start"] + (montage[0]["end"] - montage[0]["start"]) / 2
-jingle(done, [72, 76, 79, 84])                                                                    # ✓ done
-for k in range(3): add(montage[2]["start"] + 0.1 + k * 0.16, 0.08, 81, 0.06, "square", duty=0.5)   # needs you
-for k in range(6): add(montage[3]["start"] + 0.1 + k * 0.045, 0.04, 72 + k * 2, 0.045, "square")  # charging
-jingle(montage[4]["start"] + 0.45, [67, 72, 76, 79, 84], step=0.06)                               # focus done
+# ---- montage (scenes 3–7) + tap-to-expand (8–10): melody joins; one gentle chime per beat ----
+beats = [s for s in scenes if s["kind"] == "bar"][1:]
+bed(beats[0]["start"], beats[-1]["end"], drums=False, melody=True, level=0.9)
+for s in beats: blip(s["start"], 88, 0.018)
+done = beats[0]["start"] + (beats[0]["end"] - beats[0]["start"]) / 2
+chime(done, [72, 76, 79, 84])                                   # ✓ done
+chime(beats[4]["start"] + 0.5, [67, 72, 76, 79, 84], step=0.06)  # focus done 🎉
 
-# ---- editor: lighter groove, mouse clicks ----
-e = S["editor"]
-groove(e["start"], e["end"], drums=False, arp=0.04)
+# ---- editor: mouse clicks ----
 for t in tl["clicks"]:
-    noise(t, 0.02, 0.12, decay=300); add(t + 0.02, 0.05, 84, 0.04, "sine", release=0.05)
+    noise(sfx, t, 0.015, 0.06, decay=320); add(sfx, t + 0.015, 0.04, 84, 0.018, "sine", release=0.05)
 
-# ---- 48 widgets: rising ticks ----
+# ---- 48 widgets: a soft rising ripple ----
 c = S["carousel"]
-n = 47
-for k in range(n): blip(c["start"] + k * 1.75 / n, 72 + int(k * 24 / n), 0.035)
-noise(c["start"], c["end"] - c["start"], 0.015, decay=0.5)
+for k in range(24): blip(c["start"] + k * 1.6 / 24, 72 + k, 0.012)
 
-# ---- notch: whoosh + ding ----
+# ---- notch: a soft whoosh + ding ----
 isl = S["island"]
-groove(isl["start"], isl["end"], drums=False, bass=True, arp=0.03)
 for k in range(int(0.45 * SR)):
     i = int(isl["start"] * SR) + k
-    if i < N: mix[i] += (random.random() * 2 - 1) * 0.06 * math.sin(math.pi * k / SR / 0.45)
-jingle(isl["start"] + 0.9, [79, 84, 88], step=0.07, v=0.07)
+    if i < N: sfx[i] += (random.random() * 2 - 1) * 0.03 * math.sin(math.pi * k / SR / 0.45)
+chime(isl["start"] + 0.9, [79, 84, 88], step=0.08, v=0.03)
 
-# ---- end: final chord + Clawd's jingle ----
-en = S["end"]["start"]
-for nn in [45, 57, 60, 64, 69]: add(en + 0.05, 2.4, nn, 0.045, "triangle" if nn < 57 else "square", duty=0.25, release=1.0)
-jingle(en + 0.1, [69, 72, 76, 81], step=0.1, v=0.07)
+# ---- end: a held Fmaj7 and Clawd's little sign-off ----
+en = end["start"]
+for nn in [41, 53, 57, 60, 64]: add(music, en + 0.05, 2.6, nn, 0.05 if nn < 50 else 0.022, "triangle", attack=0.05, release=1.2)
+chime(en + 0.15, [69, 72, 76, 81], step=0.11, v=0.03)
 
-# ---- master ----
+# ---- vinyl crackle under everything after the intro ----
+for i in range(int(build["start"] * SR), N):
+    if random.random() < 0.0009: music[i] += (random.random() * 2 - 1) * 0.05
+    music[i] += (random.random() * 2 - 1) * 0.0025
+
+# ---- lo-fi: gentle low-pass on the music bus ----
+a = 1 - math.exp(-2 * math.pi * 2400 / SR)
+y = 0.0
+for i in range(N):
+    y += a * (music[i] - y); music[i] = y
+
+# ---------------------------------------------------------------- voice-over
+def say_line(text, path):
+    for _ in range(3):
+        try:
+            subprocess.run(["say", "-v", "Samantha", "-r", "192", "-o", path, "--file-format=WAVE", "--data-format=LEI16@22050", text],
+                           timeout=25, check=True)
+            return True
+        except Exception as e:
+            print("  say retry:", e)
+    return False
+
+
+def load_wav(path):
+    with wave.open(path) as w:
+        sr, n = w.getframerate(), w.getnframes()
+        raw = w.readframes(n)
+    xs = [v / 32768 for v in struct.unpack("<%dh" % n, raw)]
+    if sr == SR: return xs
+    ratio = sr / SR                                   # linear resample to 44.1 kHz
+    return [xs[min(len(xs) - 1, int(j * ratio))] * (1 - (j * ratio) % 1) + xs[min(len(xs) - 1, int(j * ratio) + 1)] * ((j * ratio) % 1)
+            for j in range(int(len(xs) / ratio))]
+
+
+vo_dir = os.path.join(os.path.dirname(OUT) or ".", "vo")
+os.makedirs(vo_dir, exist_ok=True)
+lines = []
+if os.path.exists(NARR) and "--no-voice" not in sys.argv:
+    for raw in open(NARR):
+        raw = raw.strip()
+        if not raw or raw.startswith("#"): continue
+        head, text = raw.split("|", 1)
+        si, off = head.split()
+        lines.append((scenes[int(si)]["start"] + float(off), text.strip()))
+cursor = 0.0
+spans = []
+for k, (t, text) in enumerate(lines):
+    path = os.path.join(vo_dir, "line%02d.wav" % k)
+    if not (os.path.exists(path) and os.path.exists(path + ".txt") and open(path + ".txt").read() == text):
+        if not say_line(text, path): continue
+        open(path + ".txt", "w").write(text)
+    xs = load_wav(path)
+    t = max(t, cursor + 0.12)                        # never talk over the previous line
+    i0 = int(t * SR)
+    for j, v in enumerate(xs):
+        if i0 + j < N: voice[i0 + j] += v * 0.95
+    cursor = t + len(xs) / SR
+    spans.append((t, cursor))
+    print("  vo %5.2f–%5.2f  %s" % (t, cursor, text))
+    if cursor > LEN: print("  ! line runs past the end of the video")
+
+# ---------------------------------------------------------------- mix: duck the music under the voice
+duck = [1.0] * N
+for (a0, a1) in spans:
+    for i in range(max(0, int((a0 - 0.25) * SR)), min(N, int((a1 + 0.35) * SR))): duck[i] = 0.42
+g = 1.0
+for i in range(N):                                    # smooth the ducking (≈80 ms)
+    g += (duck[i] - g) * 0.0003
+    duck[i] = g
+
+out = []
 for i in range(N):
     t = i / SR
-    g = min(1.0, (LEN - t) / 0.9) if t > LEN - 0.9 else 1.0
-    mix[i] = math.tanh(mix[i] * g * 1.5) * 0.85
+    fade = min(1.0, (LEN - t) / 1.0) if t > LEN - 1.0 else 1.0
+    m = math.tanh((music[i] * duck[i] * 1.6 + sfx[i] * 1.2)) * 0.8
+    out.append(max(-1, min(1, (m + voice[i]) * fade)))
 with wave.open(OUT, "w") as w:
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR)
-    w.writeframes(b"".join(struct.pack("<h", int(max(-1, min(1, v)) * 32767)) for v in mix))
+    w.writeframes(b"".join(struct.pack("<h", int(v * 32767)) for v in out))
 print("wrote", OUT)

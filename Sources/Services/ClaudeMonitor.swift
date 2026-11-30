@@ -137,7 +137,8 @@ final class ClaudeMonitor {
             }
             if !nowActive { activeSince[pid] = nil }
 
-            if isAttentionStatus(status), attention[s.sessionId] == nil {
+            let wasAttention = prev.map { isAttentionStatus($0.status) } ?? false
+            if isAttentionStatus(status), !wasAttention, attention[s.sessionId] == nil {
                 attention[s.sessionId] = Attention(message: "Waiting for your input", at: Date())
                 onAttention?()
             } else if !isAttentionStatus(status), prev.map({ isAttentionStatus($0.status) }) == true {

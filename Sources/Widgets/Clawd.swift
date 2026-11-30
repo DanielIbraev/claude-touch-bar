@@ -10,7 +10,8 @@ import AppKit
 /// Grid: 16 × 10 square pixels. Body cols 2–13 / rows 0–7, eyes at cols 4 & 11 (rows 2–3),
 /// arms cols 0–1 & 14–15 (rows 4–5), legs at cols 3, 5, 10, 12 (rows 8–9).
 final class Clawd {
-    enum Mood: Equatable { case idle, working, happy, attention, sleepy, love, worried, dance }
+    enum Mood: Equatable { case idle, working, happy, attention, sleepy, love, worried, dance,
+                          cool, wave, dizzy, party, jam, coffee, charged }
 
     var mood: Mood = .idle { didSet { if mood != oldValue { moodStart = Clock.t() } } }
     var bodyColor = Theme.orange
@@ -69,6 +70,25 @@ final class Clawd {
             armL = b; armR = 1 - b
             dx = b == 0 ? -1 : 1
             dy = Int(t * 8) % 2 == 0 ? -1 : 0
+        case .cool:
+            if Int(mt * 2.5) % 2 == 1, mt < 2 { dy = 1 }          // slow nod
+            armR = mt > 0.4 && mt < 1.2 ? 1 : 0                   // adjusts the shades
+        case .wave:
+            armR = Int(t * 7) % 2
+        case .dizzy:
+            dx = [0, 1, 0, -1][Int(t * 6) % 4]
+        case .party:
+            armL = 1; armR = 1
+            dy = Int(t * 5) % 2 == 0 ? -1 : 0
+            legs = dy < 0 ? [1, 1, 1, 1] : legs
+        case .jam:
+            dy = Int(t * 4.3) % 2 == 0 ? 0 : 1                    // head-bob on the beat
+            armL = Int(t * 4.3) % 2
+        case .coffee:
+            armR = 1
+        case .charged:
+            body = Int(t * 8) % 2 == 0 ? Theme.amber : bodyColor
+            armL = 1; armR = 1
         }
 
         if hammer == 1 { armR = 1 }
@@ -97,8 +117,19 @@ final class Clawd {
         let el = 4 + look, er = 11 + look
         let blinking = t - blinkStart < 0.13
         switch mood {
-        case .happy, .dance:
+        case .happy, .dance, .party, .jam, .wave:
             for e in [el, er] { px(e - 1, 3, 1, 1, eye); px(e, 2, 1, 1, eye); px(e + 1, 3, 1, 1, eye) }
+        case .cool:   // pixel shades
+            px(2, 2, 5, 2, eye); px(9, 2, 5, 2, eye); px(7, 2, 2, 1, eye)
+            px(3, 2, 1, 1, NSColor(white: 1, alpha: 0.55)); px(10, 2, 1, 1, NSColor(white: 1, alpha: 0.55))
+        case .dizzy:  // eyes rolling in opposite directions
+            let k = Int(t * 6) % 4
+            let off = [(0, 0), (1, 0), (1, 1), (0, 1)][k], off2 = [(1, 1), (0, 1), (0, 0), (1, 0)][k]
+            px(4 + off.0, 2 + off.1, 1, 1, eye); px(11 + off2.0, 2 + off2.1, 1, 1, eye)
+        case .coffee:
+            px(3, 3, 2, 1, eye); px(11, 3, 2, 1, eye)
+        case .charged:
+            px(4, 2, 1, 2, eye); px(11, 2, 1, 2, eye); px(5, 2, 1, 1, eye); px(12, 2, 1, 1, eye)
         case .sleepy:
             px(3, 3, 2, 1, eye); px(11, 3, 2, 1, eye)
         case .love:
@@ -154,6 +185,50 @@ final class Clawd {
             let ph = CGFloat((t * 0.9).truncatingRemainder(dividingBy: 1))
             epx(1, -0.5 + ph * 2, 1, 1, Theme.blue)
             epx(1, 0.5 + ph * 2, 1, 1, Theme.blue.withAlphaComponent(0.6))
+        case .cool:
+            if mt > 0.6, mt < 1.6, Int(mt * 10) % 2 == 0 { epx(13, 1.6, 1, 1, NSColor.white) }   // glint
+        case .wave:
+            if Int(t * 7) % 2 == 1 { epx(16.6, 0.5, 0.6, 0.6, Theme.cream); epx(17.4, 1.6, 0.6, 0.6, Theme.cream) }
+        case .dizzy:  // little stars orbiting his head
+            for i in 0..<3 {
+                let a = t * 4 + Double(i) * 2.094
+                let c = 7.5 + 9.5 * CGFloat(cos(a)), r = 1 + 0.9 * CGFloat(sin(a))
+                epx(c, r, 1, 1, i == 1 ? Theme.cream : Theme.amber)
+            }
+        case .party:
+            // party hat
+            // party hat, perched on his head (there's only a pixel of headroom on the bar)
+            epx(7, -1, 2, 1, Theme.amber)
+            epx(6, 0, 4, 1, Theme.blue); epx(5, 1, 6, 1, Theme.heart)
+            epx(7, 0, 1, 1, Theme.cream)
+            // confetti
+            let colors = [Theme.amber, Theme.green, Theme.blue, Theme.heart, Theme.cream]
+            for i in 0..<12 {
+                let seed = Double(i) * 7.31
+                let fall = ((mt * (1.1 + Double(i % 4) * 0.25) + seed.truncatingRemainder(dividingBy: 1)).truncatingRemainder(dividingBy: 1.4))
+                let c = CGFloat((seed * 13).truncatingRemainder(dividingBy: 22)) - 3 + CGFloat(sin(mt * 3 + seed)) * 0.8
+                let r = CGFloat(fall) * 10 - 4
+                epx(c, r, 0.7, 0.7, colors[i % colors.count])
+            }
+        case .jam:    // music notes drifting up
+            for i in 0..<2 {
+                let ph = CGFloat((mt * 0.9 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1))
+                let q: CGFloat = 0.6
+                let c = (16.4 + CGFloat(i) * 1.6) / q, r = (5 - ph * 7) / q
+                let col = (i == 0 ? Theme.cream : Theme.amber).withAlphaComponent(1 - ph)
+                epx(c, r + 3, 2, 2, col, scale: q); epx(c + 1, r, 1, 3, col, scale: q); epx(c + 2, r, 1, 1, col, scale: q)
+            }
+        case .coffee: // mug + steam
+            epx(15.5, 3, 3, 3, Theme.cream); epx(16, 3.5, 2, 1, Theme.rgb(0x6B4226)); epx(18.5, 3.6, 0.8, 1.6, Theme.cream)
+            for i in 0..<2 {
+                let ph = CGFloat((mt * 0.7 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1))
+                epx(16 + CGFloat(i) + CGFloat(sin(Double(ph) * 6)) * 0.4, 2 - ph * 3, 0.6, 0.6, NSColor(white: 1, alpha: 0.6 * (1 - ph)))
+            }
+        case .charged: // lightning bolt
+            let y: CGFloat = Int(t * 8) % 2 == 0 ? 0 : -0.3
+            for (c, r) in [(18, 0), (17.5, 1), (17, 2), (17, 3), (18, 3), (18.5, 3), (18, 4), (17.5, 5)] as [(CGFloat, CGFloat)] {
+                epx(c, r + y, 1, 1, Theme.amber)
+            }
         case .working:
             // The Claude Code spinner: · ✢ ✳ ✶ ✻ ✽ (ping-pong)
             let glyphs = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"]

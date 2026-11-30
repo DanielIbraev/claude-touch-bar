@@ -8,6 +8,8 @@ check it before you install it.
 |---|---|
 | `~/.claude/sessions/*.json` | Live status of your Claude Code sessions (working / done) |
 | `~/.claude/projects/**/*.jsonl` | Token counts for the usage widget (only the `usage` numbers and timestamps are kept) |
+| `~/Library/Application Support/Claude/Local Storage/leveldb` | **Read-only.** The Claude desktop app's own local storage, scanned only for its usage record (5-hour %, when it was seen, and reset times). Nothing else in it is kept, and nothing is sent anywhere |
+| IOKit battery registry (`AppleSmartBattery`) | Battery health, cycle count, temperature and charger watts in the clock & battery view |
 | `~/.claudebar/*` | Its own config, hook events and caches |
 | System "Now Playing" info | Song title / artist / artwork for the music widgets |
 | CPU, memory, battery, disk, network counters, Wi-Fi signal | System widgets |

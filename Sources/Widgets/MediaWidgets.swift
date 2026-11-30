@@ -34,17 +34,21 @@ final class NowPlayingWidget: Widget {
         needsDisplay = true
     }
 
+    /// Tap the record: play / pause. Tap the title: open the app that's playing.
+    /// Nothing playing: open the player you used last. Hold: the DJ board.
     override func defaultTap(at p: NSPoint) {
         if env.media.needsPermission != nil {
             Actions.perform("url:x-apple.systempreferences:com.apple.preference.security?Privacy_Automation", env: env)
-        } else if env.media.track == nil, !env.media.usingAdapter {
+        } else if env.media.track == nil {
             MediaMonitor.openPreferredPlayer(config.string("player"))
+        } else if p.x < discRect.maxX + 6 {
+            env.media.playPause()
         } else {
-            env.media.playPause()   // with nothing loaded this resumes your last player
+            env.media.openPlayer()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.update() }
     }
-    override func defaultHold() { env.media.openPlayer() }
+    override func defaultHold() { if env.app?.expand("dj") != true { env.media.playPause() } }
     override func swiped(_ dx: CGFloat) {
         if dx < 0 { env.media.next(); swipeFlash = ("forward.fill", Clock.t()) }
         else { env.media.previous(); swipeFlash = ("backward.fill", Clock.t()) }

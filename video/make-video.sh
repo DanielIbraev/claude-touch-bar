@@ -10,7 +10,7 @@ swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos12.0" \
   -framework AppKit -framework CoreAudio -framework AudioToolbox -framework IOKit -framework CoreWLAN -framework EventKit -framework SwiftUI \
   $SOURCES build/video/main.swift -o build/video/render
 build/video/render --timeline build/video/timeline.json
-python3 video/music.py build/video/timeline.json build/video/soundtrack.wav
+python3 video/music.py build/video/timeline.json build/video/soundtrack.wav video/narration.txt
 build/video/render --width 1920 --height 1080 --out build/video/wide.mp4
 build/video/render --width 1080 --height 1350 --out build/video/tall.mp4
 for v in wide tall; do

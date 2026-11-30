@@ -5,7 +5,7 @@ import EventKit
 
 final class StatsWidget: Widget {
     override class var defaultWidth: CGFloat { 96 }
-    override func defaultTap(at p: NSPoint) { SystemActions.openApp("/System/Applications/Utilities/Activity Monitor.app") }
+    override func defaultTap(at p: NSPoint) { if env.app?.expand("system") != true { SystemActions.openApp("/System/Applications/Utilities/Activity Monitor.app") } }
     override func draw(_ dirtyRect: NSRect) {
         panel()
         row(3.5, "CPU", env.system.cpu)
@@ -24,7 +24,7 @@ class GaugeWidget: Widget {
     var label: String { "" }
     var value: Double { 0 }
     var text: String { "\(Int((value * 100).rounded()))%" }
-    override func defaultTap(at p: NSPoint) { SystemActions.openApp("/System/Applications/Utilities/Activity Monitor.app") }
+    override func defaultTap(at p: NSPoint) { if env.app?.expand("system") != true { SystemActions.openApp("/System/Applications/Utilities/Activity Monitor.app") } }
     override func draw(_ dirtyRect: NSRect) {
         panel()
         Ring.draw(center: NSPoint(x: 17, y: 15), radius: 9.5, value: value, color: Theme.load(value))
@@ -70,7 +70,7 @@ final class MemoryWidget: GaugeWidget {
 
 final class CPUGraphWidget: Widget {
     override class var defaultWidth: CGFloat { 120 }
-    override func defaultTap(at p: NSPoint) { SystemActions.openApp("/System/Applications/Utilities/Activity Monitor.app") }
+    override func defaultTap(at p: NSPoint) { if env.app?.expand("system") != true { SystemActions.openApp("/System/Applications/Utilities/Activity Monitor.app") } }
     override func draw(_ dirtyRect: NSRect) {
         panel()
         let h = env.system.cpuHistory
@@ -135,13 +135,15 @@ final class DiskWidget: GaugeWidget {
     override var label: String { "FREE" }
     override var value: Double { cached.1 > 0 ? 1 - Double(cached.0) / Double(cached.1) : 0 }
     override var text: String { Fmt.bytes(cached.0).replacingOccurrences(of: " ", with: "") }
-    override func defaultTap(at p: NSPoint) { SystemActions.openApp("/System/Applications/Utilities/Disk Utility.app") }
+    override func defaultTap(at p: NSPoint) { if env.app?.expand("system") != true { SystemActions.openApp("/System/Applications/Utilities/Disk Utility.app") } }
 }
 
 /// Says plainly what the battery is doing: "Charging", "Plugged in", "3h 12m left" or "Low".
 final class BatteryWidget: Widget {
     override class var defaultWidth: CGFloat { 100 }
-    override func defaultTap(at p: NSPoint) { Actions.perform("url:x-apple.systempreferences:com.apple.Battery-Settings.extension", env: env) }
+    override func defaultTap(at p: NSPoint) {
+        if env.app?.expand("time") != true { Actions.perform("url:x-apple.systempreferences:com.apple.Battery-Settings.extension", env: env) }
+    }
 
     static func status(_ s: SystemMonitor) -> (String, NSColor) {
         guard let pct = s.battery else { return ("Power adapter", Theme.dim) }
@@ -218,7 +220,7 @@ final class ClockWidget: Widget {
     }()
     private let dayFmt: DateFormatter = { let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("EEE d"); return f }()
     private var seconds = false
-    override func defaultTap(at p: NSPoint) { SystemActions.openApp("/System/Applications/Calendar.app") }
+    override func defaultTap(at p: NSPoint) { if env.app?.expand("time") != true { SystemActions.openApp("/System/Applications/Calendar.app") } }
     /// Hold to show seconds.
     override func defaultHold() { seconds.toggle(); needsDisplay = true }
     override func draw(_ dirtyRect: NSRect) {
@@ -241,7 +243,7 @@ final class ClockWidget: Widget {
 
 final class DateWidget: Widget {
     override class var defaultWidth: CGFloat { 40 }
-    override func defaultTap(at p: NSPoint) { SystemActions.openApp("/System/Applications/Calendar.app") }
+    override func defaultTap(at p: NSPoint) { if env.app?.expand("time") != true { SystemActions.openApp("/System/Applications/Calendar.app") } }
     override func draw(_ dirtyRect: NSRect) {
         let now = Clock.date()
         let r = NSRect(x: bounds.midX - 14, y: 1.5, width: 28, height: 27)
@@ -273,43 +275,79 @@ final class WorldClockWidget: Widget {
     }
 }
 
+/// Timer state lives outside the widget, so it keeps running (and rings) while the widget is off-screen,
+/// on another page, or rebuilt after a settings change. Widgets with the same length share one timer.
+final class FocusTimer {
+    static var shared: [Int: FocusTimer] = [:]
+    static func get(minutes: Double) -> FocusTimer {
+        let k = Int(minutes * 60)
+        if let t = shared[k] { return t }
+        let t = FocusTimer(total: Double(k)); shared[k] = t; return t
+    }
+
+    let total: Double
+    private(set) var endAt: Date?
+    private var paused: Double?
+    private(set) var doneAt: Date?
+    private var work: DispatchWorkItem?
+    var onDone: (() -> Void)?
+
+    init(total: Double) { self.total = total }
+    var running: Bool { endAt != nil }
+    var remaining: Double { endAt.map { max(0, $0.timeIntervalSinceNow) } ?? paused ?? total }
+
+    func toggle() {
+        doneAt = nil
+        if let e = endAt {
+            paused = max(0, e.timeIntervalSinceNow); endAt = nil; work?.cancel()
+        } else {
+            let left = paused ?? total
+            paused = nil
+            endAt = Date().addingTimeInterval(left)
+            let w = DispatchWorkItem { [weak self] in self?.finish() }
+            work = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + left, execute: w)
+        }
+    }
+
+    func reset() { work?.cancel(); endAt = nil; paused = nil; doneAt = nil }
+
+    private func finish() {
+        endAt = nil; paused = nil; doneAt = Date()
+        onDone?()
+    }
+}
+
 final class PomodoroWidget: Widget {
     override class var defaultWidth: CGFloat { 92 }
-    override var wantsAnimation: Bool { running }
-    private var running = false
-    private var remaining: Double = 0
-    private var lastT = Clock.t()
-    private var total: Double { (config.number("minutes") ?? 25) * 60 }
-    private var doneAt: Double?
+    override var wantsAnimation: Bool { timer.running }
+    private var timer: FocusTimer { FocusTimer.get(minutes: config.number("minutes") ?? 25) }
+    private var total: Double { timer.total }
 
-    override func setup() { remaining = total }
-    override func animate(frame: Int) {
-        let t = Clock.t(); let dt = t - lastT; lastT = t
-        guard running else { return }
-        remaining -= dt
-        if remaining <= 0 {
-            running = false; remaining = total
-            doneAt = Clock.t()
+    override func setup() {
+        let app = env.app
+        timer.onDone = { [weak app] in
             NSSound(named: "Glass")?.play()
-            env.app?.notify("Pomodoro done 🍅")
+            app?.notify("Focus done 🍅")
         }
-        if frame % 10 == 0 { needsDisplay = true }
     }
-    override func defaultTap(at p: NSPoint) { doneAt = nil; running.toggle(); lastT = Clock.t(); needsDisplay = true }
-    override func defaultHold() { doneAt = nil; running = false; remaining = total; needsDisplay = true }
+    override func animate(frame: Int) { if frame % 10 == 0 { needsDisplay = true } }
+    override func defaultTap(at p: NSPoint) { timer.toggle(); needsDisplay = true }
+    override func defaultHold() { timer.reset(); needsDisplay = true }
     override func draw(_ dirtyRect: NSRect) {
         if Clock.isDemo, let f = Demo.pomodoro, f >= 1 {
             panel(color: Theme.green.withAlphaComponent(0.35))
             twoLine("Done! 🎉", "FOCUS COMPLETE", topColor: Theme.green)
             return
         }
-        if let d = doneAt, Clock.t() - d < 15 {
+        if !Clock.isDemo, let d = timer.doneAt, Date().timeIntervalSince(d) < 15 {
             panel(color: Theme.green.withAlphaComponent(0.35))
             twoLine("Done! 🎉", "TAP FOR ANOTHER", topColor: Theme.green)
             return
         }
         panel()
-        let shown = Clock.isDemo ? total * (1 - (Demo.pomodoro ?? 0.38)) : remaining
+        let running = timer.running
+        let shown = Clock.isDemo ? total * (1 - (Demo.pomodoro ?? 0.38)) : timer.remaining
         let idle = !running && shown >= total && !Clock.isDemo
         let c = NSPoint(x: 17, y: 15)
         Ring.draw(center: c, radius: 9.5, value: idle ? 0 : 1 - shown / total, color: Theme.red)
@@ -324,21 +362,22 @@ final class PomodoroWidget: Widget {
 
 final class StopwatchWidget: Widget {
     override class var defaultWidth: CGFloat { 84 }
-    override var wantsAnimation: Bool { start != nil }
-    private var start: Double?
-    private var accumulated: Double = 0
-    private var elapsed: Double { accumulated + (start.map { Clock.t() - $0 } ?? 0) }
+    override var wantsAnimation: Bool { Self.start != nil }
+    // shared and outside the widget, so a settings change doesn't wipe a running stopwatch
+    private static var start: Date?
+    private static var accumulated: Double = 0
+    private var elapsed: Double { Self.accumulated + (Self.start.map { Date().timeIntervalSince($0) } ?? 0) }
     override func animate(frame: Int) { if frame % 3 == 0 { needsDisplay = true } }
     override func defaultTap(at p: NSPoint) {
-        if let s = start { accumulated += Clock.t() - s; start = nil } else { start = Clock.t() }
+        if let s = Self.start { Self.accumulated += Date().timeIntervalSince(s); Self.start = nil } else { Self.start = Date() }
         needsDisplay = true
     }
-    override func defaultHold() { start = nil; accumulated = 0; needsDisplay = true }
+    override func defaultHold() { Self.start = nil; Self.accumulated = 0; needsDisplay = true }
     override func draw(_ dirtyRect: NSRect) {
         panel()
         let e = elapsed
-        twoLine(String(format: "%@.%d", Fmt.clock(e), Int(e * 10) % 10), start != nil ? "RUNNING" : "STOPWATCH",
-                topColor: start != nil ? Theme.green : Theme.text)
+        twoLine(String(format: "%@.%d", Fmt.clock(e), Int(e * 10) % 10), Self.start != nil ? "RUNNING" : "STOPWATCH",
+                topColor: Self.start != nil ? Theme.green : Theme.text)
     }
 }
 
@@ -419,7 +458,9 @@ final class ScriptWidget: Widget {
             try? p.run()
             // never let a stuck command freeze the widget
             let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
-            DispatchQueue.global().asyncAfter(deadline: .now() + (self?.config.number("timeout") ?? 10), execute: killer)
+            // previews (Customize window) run inline, so give them a much shorter leash
+            let limit = Clock.isDemo ? 1.5 : (self?.config.number("timeout") ?? 10)
+            DispatchQueue.global().asyncAfter(deadline: .now() + limit, execute: killer)
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             p.waitUntilExit()
             killer.cancel()

@@ -14,6 +14,7 @@ final class UsageMonitor {
         var hours: [String: Bucket] = [:]       // key = hours since 1970 (UTC)
         var minutes: [String: Double] = [:]     // key = minutes since 1970 → cost-weighted tokens (for plan windows)
         var hits: [Hit] = []                    // "usage limit reached" moments (calibrate the plan %)
+        var budget5: Double?                    // cost-weighted tokens that fill a 5-hour window (learned from the Claude app's exact %)
     }
 
     /// One plan window (the 5-hour session or the week).
@@ -23,6 +24,8 @@ final class UsageMonitor {
         var tokens: Double = 0
         var reset: Date?
         var active = false
+        var seen: Date?           // when the exact number was read (Claude app / Claude Code)
+        var source = ""           // "Claude app", "Claude Code", "estimate"
     }
 
     struct Snapshot {
@@ -237,35 +240,51 @@ final class UsageMonitor {
         cache.hits.append(Hit(at: at, resetsAt: reset, kind: kind))
     }
 
-    /// Works out the current 5-hour window and week from local activity, and estimates how full
-    /// they are using the moments you actually hit your limit before.
+    /// Works out the current 5-hour window and week.
+    /// 5 hours: the exact % the Claude app last saw (it keeps it on disk), topped up with any Claude Code
+    /// use since then. Weekly: the exact reset moment; the % only when Claude Code reports it (see Plan.status).
     private func planWindows(now: Date) -> (Window, Window) {
         let mins = cache.minutes.compactMap { k, v in Int(k).map { ($0, v) } }.sorted { $0.0 < $1.0 }
         func sum(_ a: Int, _ b: Int) -> Double { mins.reduce(0) { $1.0 >= a && $1.0 <= b ? $0 + $1.1 : $0 } }
         func median(_ xs: [Double]) -> Double? { let s = xs.filter { $0 > 0 }.sorted(); return s.isEmpty ? nil : s[s.count / 2] }
         let nowMin = Int(now.timeIntervalSince1970 / 60)
+        let app = Clock.isDemo ? ClaudeAppUsage.State() : ClaudeAppUsage.read()
 
-        // 5-hour session: starts with your first message (Anthropic rounds to ~10 min), resets 5 hours later.
         var five = Window()
-        var end: Int?
-        var start = 0
-        for (m, _) in mins where m > nowMin - 24 * 60 && m <= nowMin {
-            if end == nil || m >= end! { start = (m / 10) * 10; end = start + 300 }
+        if let a = app.five, a.resetsAt > now, a.resetsAt.timeIntervalSince(now) <= 5 * 3600 + 120 {
+            let start = Int(a.resetsAt.timeIntervalSince1970 / 60) - 300
+            let obs = Int(a.observedAt.timeIntervalSince1970 / 60)
+            let before = sum(start, obs), after = sum(obs + 1, nowMin)
+            if before > 0, a.utilization >= 0.03 { cache.budget5 = before / a.utilization }
+            var pct = a.utilization * 100
+            var extra = 0.0
+            if after > 0, let b = cache.budget5, b > 0 { extra = after / b * 100 }
+            pct += extra
+            five = Window(pct: min(pct, 100), approx: extra >= 1, tokens: sum(start, nowMin), reset: a.resetsAt,
+                          active: true, seen: a.observedAt, source: "Claude app")
+        } else {
+            // No fresh reading: the window starts with your first message (rounded to 10 min) and resets 5 hours later.
+            var end: Int?
+            var start = 0
+            for (m, _) in mins where m > nowMin - 24 * 60 && m <= nowMin {
+                if end == nil || m >= end! { start = (m / 10) * 10; end = start + 300 }
+            }
+            if let e = end, nowMin < e {
+                five.active = true
+                five.tokens = sum(start, nowMin)
+                five.reset = Date(timeIntervalSince1970: Double(e) * 60)
+            }
+            // Fill level from the plan size the Claude app taught us; else from recent limit hits.
+            let recentHits = cache.hits.filter { $0.kind == "five_hour" && $0.at > now.timeIntervalSince1970 - 10 * 86_400 }
+            let budget = cache.budget5 ?? median(recentHits.map { h in let r = Int(h.resetsAt / 60); return sum(r - 300, Int(h.at / 60)) })
+            if let b = budget, b > 0 { five.pct = five.active ? min(five.tokens / b * 100, 100) : 0; five.source = "estimate" }
         }
-        if let e = end, nowMin < e {
-            five.active = true
-            five.tokens = sum(start, nowMin)
-            five.reset = Date(timeIntervalSince1970: Double(e) * 60)
-        }
-        let budget5 = median(cache.hits.filter { $0.kind == "five_hour" }.map { h in
-            let r = Int(h.resetsAt / 60); return sum(r - 300, Int(h.at / 60)) })
-        if let b = budget5 { five.pct = five.active ? five.tokens / b * 100 : 0 }
 
-        // Week: resets at the same weekly moment as your last weekly limit, if we've seen one.
+        // Week: resets at the same moment every week (the Claude app knows when); the % comes from Claude Code.
         var seven = Window()
-        let weekly = cache.hits.filter { $0.kind.hasPrefix("seven_day") }
-        if let anchor = weekly.last?.resetsAt {
-            var r = anchor
+        var anchor = app.weekReset?.timeIntervalSince1970
+        if anchor == nil, let h = cache.hits.last(where: { $0.kind.hasPrefix("seven_day") }) { anchor = h.resetsAt }
+        if var r = anchor {
             while r < now.timeIntervalSince1970 { r += 7 * 86_400 }
             seven.reset = Date(timeIntervalSince1970: r)
             seven.tokens = sum(Int((r - 7 * 86_400) / 60), nowMin)
@@ -273,14 +292,9 @@ final class UsageMonitor {
             seven.tokens = sum(nowMin - 7 * 1440, nowMin)
         }
         seven.active = seven.tokens > 0
-        let budget7 = median(weekly.map { h in let r = Int(h.resetsAt / 60); return sum(r - 7 * 1440, Int(h.at / 60)) })
-        if let b = budget7 { seven.pct = seven.tokens / b * 100 }
-        // Sanity: an estimate that says "full" while you clearly aren't blocked is wrong — show usage instead.
-        let blocked = { (kind: String, w: Window) in
-            self.cache.hits.contains { $0.kind.hasPrefix(kind) && $0.resetsAt > now.timeIntervalSince1970 }
-        }
-        if let p = five.pct, p >= 97, !blocked("five_hour", five) { five.pct = nil }
-        if let p = seven.pct, p >= 97 || p < 1, !blocked("seven_day", seven) { seven.pct = nil }
+        // Sanity: an estimate that says "full" while you clearly aren't blocked is wrong; show usage instead.
+        let blocked = cache.hits.contains { $0.kind == "five_hour" && $0.resetsAt > now.timeIntervalSince1970 }
+        if five.source == "estimate", let p = five.pct, p >= 97, !blocked { five.pct = nil }
         return (five, seven)
     }
 

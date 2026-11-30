@@ -173,27 +173,27 @@ enum Registry {
         // Claude
         ("claude", ClaudeWidget.self, "Pixel Clawd + live status of your Claude Code sessions (working timer, done, needs-you). Tap → jump to session"),
         ("claude-avatar", ClawdWidget.self, "Just the animated pixel Clawd, reacting to what Claude is doing"),
-        ("claude-usage", ClaudeUsageWidget.self, "Tokens + prompts with sparkline and plan-limit ring. Tap cycles today / 5h / 7 days"),
-        ("claude-limits", ClaudeLimitsWidget.self, "Your real 5-hour and weekly plan limits as bars, with reset countdown"),
+        ("claude-usage", ClaudeUsageWidget.self, "Tokens + prompts with sparkline and plan-limit ring. Tap for the full usage view, swipe for today / 5h / 7 days"),
+        ("claude-limits", ClaudeLimitsWidget.self, "Your real 5-hour and weekly plan limits as bars, with reset countdown. Tap for the full usage view"),
         ("claude-sessions", ClaudeSessionsWidget.self, "One dot per open session: orange = working, green = just finished, amber = needs you"),
         ("claude-app", ClaudeAppWidget.self, "Ask Claude: opens the Claude app (or claude.ai). Hold for a new chat in your browser"),
         ("claude-new", ClaudeNewWidget.self, "Start a new Claude Code session in Terminal (option: dir, app)"),
         // Media
-        ("now-playing", NowPlayingWidget.self, "Spinning vinyl with album art, scrolling title, progress. Tap play/pause, swipe next/prev"),
+        ("now-playing", NowPlayingWidget.self, "Spinning vinyl with album art, scrolling title, progress. Tap the record to play/pause, the title to open the app playing, hold for the DJ board"),
         ("media-controls", MediaControlsWidget.self, "Previous / play-pause / next buttons"),
         ("visualizer", VisualizerWidget.self, "Animated equalizer bars that dance while music plays"),
         // System
-        ("stats", StatsWidget.self, "CPU + memory bars"),
+        ("stats", StatsWidget.self, "CPU + memory bars. Tap for the full system view"),
         ("cpu", CPUWidget.self, "CPU load"),
         ("cpu-graph", CPUGraphWidget.self, "Scrolling CPU history graph"),
         ("memory", MemoryWidget.self, "Memory used"),
         ("network", NetworkWidget.self, "Live download / upload speed"),
         ("disk", DiskWidget.self, "Free disk space"),
-        ("battery", BatteryWidget.self, "Battery %, time left, animated charging"),
+        ("battery", BatteryWidget.self, "Battery %, time left, animated charging. Tap for health, cycles and charger details"),
         ("uptime", UptimeWidget.self, "Time since boot"),
         ("wifi", WiFiWidget.self, "Wi-Fi signal strength"),
         // Time
-        ("clock", ClockWidget.self, "Time + date (option: format, e.g. \"HH:mm:ss\")"),
+        ("clock", ClockWidget.self, "Time + date (option: format, e.g. \"HH:mm:ss\"). Tap for a big clock with seconds, date and battery"),
         ("date", DateWidget.self, "Calendar-page date"),
         ("world-clock", WorldClockWidget.self, "Time in another city (options: timezone, label)"),
         ("pomodoro", PomodoroWidget.self, "Focus timer with progress ring (option: minutes). Tap start/pause, hold reset"),
@@ -201,7 +201,7 @@ enum Registry {
         ("calendar", CalendarWidget.self, "Your next calendar event with countdown"),
         // Controls
         ("brightness", BrightnessWidget.self, "Brightness. Compact: tap opens a full slider, slide to adjust, hold for Night Shift"),
-        ("volume", VolumeWidget.self, "Volume. Compact: tap opens a full slider + output switcher, slide to adjust, hold to mute"),
+        ("volume", VolumeWidget.self, "Volume. Compact: tap opens the DJ board (fader, deck, output), slide to adjust, hold to mute"),
         ("keyboard-light", KeyboardLightWidget.self, "Keyboard backlight slider (style: slider | compact)"),
         ("night-shift", NightShiftWidget.self, "Toggle Night Shift (warmer screen at night)"),
         ("output-device", OutputDeviceWidget.self, "Current sound output — tap to switch speakers / headphones / AirPods"),
@@ -226,8 +226,14 @@ enum Registry {
         ("spacer", SpacerWidget.self, "Empty space (flexible unless width is set)"),
     ]
 
+    /// Full-width views that open when you tap a widget (not shown in the gallery).
+    static let panels: [(name: String, type: Widget.Type)] = [
+        ("usage-panel", UsagePanelWidget.self), ("time-panel", TimePanelWidget.self),
+        ("dj-board", DJBoardWidget.self), ("system-panel", SystemPanelWidget.self),
+    ]
+
     static func make(_ c: WidgetConfig, env: Env) -> Widget? {
-        guard let t = all.first(where: { $0.name == c.type })?.type else { return nil }
+        guard let t = all.first(where: { $0.name == c.type })?.type ?? panels.first(where: { $0.name == c.type })?.type else { return nil }
         return t.init(config: c, env: env)
     }
 }

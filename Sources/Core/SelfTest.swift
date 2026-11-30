@@ -38,16 +38,25 @@ enum SelfTest {
             let lit = litPixels(rep)
             check(w.name == "spacer" ? true : lit > 50, "\(w.name) renders (\(lit) lit px)")
         }
+        for kind in ["usage", "time", "dj", "system"] {
+            let bar = PreviewBar(page: PageConfig(name: kind, items: AppDelegate.panelItems(kind, escW: 0)), env: Env())
+            var rep = bar.render(at: 0)
+            for i in 1...10 { rep = bar.render(at: Double(i) / 10) }
+            let lit = litPixels(rep)
+            check(lit > 2000, "tap-to-expand \(kind) panel renders (\(lit) lit px)")
+        }
         Clock.demoTime = nil
 
         print("Hardware (live, restored afterwards)")
         if let b = Brightness.get() {
             let target: Float = b > 0.5 ? b - 0.1 : b + 0.1
             Brightness.set(target); usleep(350_000)
-            var got = Brightness.get() ?? -1
-            if abs(got - target) >= 0.03 { Brightness.set(target); usleep(500_000); got = Brightness.get() ?? -1 }  // auto-brightness may be mid-adjust
+            let got = Brightness.get() ?? -1
+            usleep(1_500_000)                                   // auto-brightness used to drag it back within a second or two
+            let held = Brightness.get() ?? -1
             Brightness.set(b); usleep(150_000)
             check(abs(got - target) < 0.03, String(format: "brightness set %.2f → read %.2f (restored %.2f)", target, got, Brightness.get() ?? -1))
+            check(abs(held - target) < 0.05, String(format: "brightness stays put (%.2f after 1.5 s)", held))
         } else { warn("brightness: no built-in display found") }
 
         if let v = Volume.get() {

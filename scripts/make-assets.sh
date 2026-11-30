@@ -25,4 +25,7 @@ ffmpeg -loglevel error -y -i "$OUT/island-collapsed.png" -i "$OUT/island-done.pn
   -filter_complex "[0]crop=1800:110:0:0[a];[1]crop=1800:130:0:0[b];[2]crop=1800:130:0:0[c];[3]crop=1800:350:0:0[d];[a][b][c][d]vstack=inputs=4" "$OUT/island.png"
 rm -f "$OUT"/island-*.png
 gif gallery-media 4 20 1300 music.gif docs/showcase.json
+# what a tap opens (usage, clock & battery, DJ board, system) + every Clawd mood
+"$BIN" --render-panel "$OUT" >/dev/null
+"$BIN" --render-moods "$OUT/clawd-moods.png" >/dev/null
 echo "Assets written to $OUT"

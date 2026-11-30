@@ -74,19 +74,14 @@ enum Brightness {
     static func set(_ value: Float) {
         let v = min(1, max(0, value))
         let id = display
-        // "User" brightness is what the brightness keys set — auto-brightness learns from it instead of fighting it.
+        // DisplayServices sets the panel directly and sticks, even with auto-brightness on.
+        // (CoreDisplay's "user brightness" looked right but auto-brightness pulled the screen
+        // straight back to where it was, so it's only a fallback now.)
+        typealias Fn = @convention(c) (UInt32, Float) -> Int32
+        if let h = ds, let sym = dlsym(h, "DisplayServicesSetBrightness"), unsafeBitCast(sym, to: Fn.self)(id, v) == 0 { return }
         if let cd = coreDisplay, let sym = dlsym(cd, "CoreDisplay_Display_SetUserBrightness") {
             typealias U = @convention(c) (UInt32, Double) -> Void
             unsafeBitCast(sym, to: U.self)(id, Double(v))
-            return
-        }
-        typealias Fn = @convention(c) (UInt32, Float) -> Int32
-        guard let h = ds, let sym = dlsym(h, "DisplayServicesSetBrightness") else { return }
-        _ = unsafeBitCast(sym, to: Fn.self)(id, v)
-        // Tell the system so Control Center / Settings stay in sync.
-        if let notify = dlsym(h, "DisplayServicesBrightnessChanged") {
-            typealias N = @convention(c) (UInt32, Double) -> Void
-            unsafeBitCast(notify, to: N.self)(id, Double(v))
         }
     }
 }
@@ -283,14 +278,14 @@ final class Caffeine {
     var isOn: Bool { process?.isRunning == true }
 
     func toggle() {
-        if isOn { stop() } else { until = nil; process = SystemActions.run("/usr/bin/caffeinate", ["-di"]) }
+        if isOn { stop() } else { until = nil; process = SystemActions.run("/usr/bin/caffeinate", ["-di", "-w", "\(getpid())"]) }
     }
 
     /// Keep awake for `seconds`, then stop on its own.
     func start(for seconds: Double) {
         stop()
         until = Date().addingTimeInterval(seconds)
-        process = SystemActions.run("/usr/bin/caffeinate", ["-di", "-t", "\(Int(seconds))"])
+        process = SystemActions.run("/usr/bin/caffeinate", ["-di", "-t", "\(Int(seconds))", "-w", "\(getpid())"])
     }
 
     func stop() {

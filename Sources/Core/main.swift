@@ -19,7 +19,7 @@ if args.contains("--plan") {
     while done.wait(timeout: .now() + 0.1) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
     let f = DateFormatter(); f.dateFormat = "EEE h:mm a"
     for (name, w) in [("5-hour", u.snapshot.five), ("week", u.snapshot.seven)] {
-        print("\(name): active=\(w.active) pct=\(w.pct.map { String(format: "%.0f%%", $0) } ?? "n/a") weighted=\(Fmt.tokens(Int64(w.tokens))) reset=\(w.reset.map { f.string(from: $0) } ?? "—")")
+        print("\(name): active=\(w.active) pct=\(w.pct.map { String(format: "%.0f%%", $0) } ?? "n/a")\(w.approx ? " (approx)" : "") source=\(w.source) weighted=\(Fmt.tokens(Int64(w.tokens))) reset=\(w.reset.map { f.string(from: $0) } ?? "—")")
     }
     exit(0)
 }
@@ -217,6 +217,47 @@ if let out = value("--contact-sheet") {
     NSGraphicsContext.restoreGraphicsState()
     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
     print("wrote \(out) (\(widgets.count) widgets)")
+    exit(0)
+}
+
+// Expanded panels (what a tap opens): ClaudeBar --render-panel <dir>  → usage.png time.png dj.png system.png
+if let dir = value("--render-panel") {
+    _ = NSApplication.shared
+    Clock.demoTime = 0
+    for kind in ["usage", "time", "dj", "system"] {
+        let items = [WidgetConfig(type: "page", options: ["target": "__back", "symbol": "xmark"])] + AppDelegate.panelItems(kind, escW: 0)
+        let bar = PreviewBar(page: PageConfig(name: kind, items: items), env: Env())
+        var rep = bar.render(at: 0)
+        for i in 1...36 { rep = bar.render(at: Double(i) / 30) }
+        PreviewBar.write(rep, to: "\(dir)/panel-\(kind).png")
+        print("wrote \(dir)/panel-\(kind).png")
+    }
+    exit(0)
+}
+
+// Every Clawd mood in a grid: ClaudeBar --render-moods out.png
+if let out = value("--render-moods") {
+    _ = NSApplication.shared
+    let moods: [(String, Clawd.Mood)] = [("idle", .idle), ("working", .working), ("happy", .happy), ("attention", .attention),
+        ("sleepy", .sleepy), ("love", .love), ("worried", .worried), ("dance", .dance), ("cool", .cool), ("wave", .wave),
+        ("dizzy", .dizzy), ("party", .party), ("jam", .jam), ("coffee", .coffee), ("charged", .charged)]
+    let cell = NSSize(width: 150, height: 120), cols = 5
+    let rows = (moods.count + cols - 1) / cols
+    let size = NSSize(width: cell.width * CGFloat(cols), height: cell.height * CGFloat(rows))
+    let img = NSImage(size: size, flipped: true) { _ in
+        NSColor.black.setFill(); NSRect(origin: .zero, size: size).fill()
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+        for (i, (name, m)) in moods.enumerated() {
+            let x = CGFloat(i % cols) * cell.width, y = CGFloat(i / cols) * cell.height
+            let c = Clawd(); c.mood = m
+            Clock.demoTime = 0
+            c.draw(ctx: ctx, origin: CGPoint(x: x + 30, y: y + 26), p: 5, t: 0.9)
+            drawText(name, font: Theme.font(14, .semibold), color: Theme.dim, in: NSRect(x: x, y: y + 92, width: cell.width, height: 20), align: .center)
+        }
+        return true
+    }
+    if let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) { PreviewBar.write(rep, to: out) }
+    print("wrote \(out)")
     exit(0)
 }
 
