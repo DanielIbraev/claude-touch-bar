@@ -74,9 +74,11 @@ enum Brightness {
     static func set(_ value: Float) {
         let v = min(1, max(0, value))
         let id = display
-        // DisplayServices sets the panel directly and sticks, even with auto-brightness on.
-        // (CoreDisplay's "user brightness" looked right but auto-brightness pulled the screen
-        // straight back to where it was, so it's only a fallback now.)
+        // Tell macOS this is a *user* change (type 1), exactly like the brightness keys. With "Automatically
+        // adjust brightness" on, macOS then commits it and learns it as your preference; a plain set is seen
+        // as a temporary change and auto-brightness slowly pulls the screen back to its own level.
+        typealias Typed = @convention(c) (UInt32, Float, Int) -> Int32
+        if let h = ds, let sym = dlsym(h, "DisplayServicesSetBrightnessWithType"), unsafeBitCast(sym, to: Typed.self)(id, v, 1) == 0 { return }
         typealias Fn = @convention(c) (UInt32, Float) -> Int32
         if let h = ds, let sym = dlsym(h, "DisplayServicesSetBrightness"), unsafeBitCast(sym, to: Fn.self)(id, v) == 0 { return }
         if let cd = coreDisplay, let sym = dlsym(cd, "CoreDisplay_Display_SetUserBrightness") {

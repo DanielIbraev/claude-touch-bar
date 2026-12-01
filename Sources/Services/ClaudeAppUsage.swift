@@ -50,6 +50,35 @@ enum ClaudeAppUsage {
         return st
     }
 
+    /// One reading from the Claude app's own usage log: the 5-hour and weekly % it saw at time `t`.
+    struct Sample { let t: Date; let five: Double?; let week: Double? }
+
+    private static var historyCache: [Sample] = []
+    private static var historyStamp = ""
+
+    /// The Claude app appends a sample to plan-usage-history.json each time it checks your plan
+    /// (at most every few minutes, kept for 30 days). Read-only; re-read only when the file changes.
+    static func history() -> [Sample] {
+        let url = directory.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("plan-usage-history.json")
+        let v = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let stamp = "\(v?.fileSize ?? -1):\(v?.contentModificationDate?.timeIntervalSince1970 ?? 0)"
+        if stamp == historyStamp { return historyCache }
+        historyStamp = stamp
+        guard let data = try? Data(contentsOf: url), data.count < 8 << 20,
+              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let raw = j["samples"] as? [[String: Any]] else { historyCache = []; return [] }
+        // Only the account the app used most recently (a Mac can be signed in to more than one).
+        let org = raw.last?["org"] as? String
+        historyCache = raw.compactMap { s in
+            guard let t = (s["t"] as? NSNumber)?.doubleValue else { return nil }
+            if let o = org, let so = s["org"] as? String, so != o { return nil }
+            let u = s["u"] as? [String: Any] ?? s                       // version 1 kept fh/sd at the top level
+            return Sample(t: Date(timeIntervalSince1970: t / 1000),
+                          five: (u["fh"] as? NSNumber)?.doubleValue, week: (u["sd"] as? NSNumber)?.doubleValue)
+        }.sorted { $0.t < $1.t }
+        return historyCache
+    }
+
     private static let needle = Array("\"utilization\"".utf8)
     private static let weekKey = Array("7d".utf8)
 

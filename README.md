@@ -165,16 +165,17 @@ No. It's free, and it only reads files Claude already keeps on your Mac.
 **My Touch Bar used to go dark after a minute.**
 Turn on **Keep Touch Bar on** in Customize. When macOS starts to dim it, ClaudeBar re-lights it within a quarter second. It still sleeps with your screen.
 
-**Brightness jumped back after I changed it.**
-Fixed in 1.5. ClaudeBar now sets the screen the same way System Settings does, so auto-brightness doesn't pull it back.
+**Brightness slowly drifted back down after I changed it.**
+Fixed in 1.5.1. With "Automatically adjust brightness" on, macOS keeps a curve of how bright you like the screen in each kind of light. The brightness keys update that curve; older versions of ClaudeBar changed the screen without telling macOS, so auto-brightness eased it back to its own level. ClaudeBar now marks every change as yours, exactly like the keys, so it sticks.
 
 **After closing the lid, my Touch Bar went back to normal.**
 Fixed in 1.4: after sleep, wake or unlock, ClaudeBar rebuilds its Touch Bar from scratch, because macOS drops the old one. Clicking **Show ClaudeBar** in the menu does the same.
 
 **How does it know my plan limits without going online?**
 1. **5-hour limit:** the Claude desktop app keeps the % it shows you in its own storage on your Mac. ClaudeBar reads that file (read-only, nothing is sent anywhere) and adds any Claude Code use since, marked ≈. Opening the Claude app refreshes it, and tapping the 5-hour side of the usage view does that for you.
-2. **Weekly limit:** the reset time comes from the same place. The Claude app doesn't save the weekly %, so ClaudeBar shows it only when Claude Code's terminal status line reports it, instead of guessing.
-3. With neither around, it works out the 5-hour window from your local transcripts and shows usage and the reset time.
+2. **Weekly limit:** each time the Claude app checks your plan, it logs your 5-hour and weekly % to a small file on your Mac (`plan-usage-history.json`). ClaudeBar starts from the latest weekly reading and adds your Claude Code use since, marked ≈. It learns how many tokens make up 1% of *your* week from the app's past readings, so it adapts to your plan (and to plan changes). Opening the usage page in the Claude app gives it a fresh reading.
+3. Claude Code's terminal status line, when you use it, gives exact numbers and wins whenever it's newer.
+4. With none of these around, it works out the 5-hour window from your local transcripts and shows usage and the reset time.
 
 **Does it work with Claude chat or only Claude Code?**
 Both. Plan limits and the "Ask Claude" button cover Claude as a whole. The live "working / done / needs you" status comes from Claude Code (terminal, VS Code, or the Claude app's Code tab).

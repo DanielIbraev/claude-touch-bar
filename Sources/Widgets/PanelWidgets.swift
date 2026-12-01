@@ -117,7 +117,7 @@ final class UsagePanelWidget: PanelWidget {
         r = c[1].insetBy(dx: 8, dy: 0)
         caption("WEEKLY LIMIT", x: r.minX, y: 2.5, w: 80)
         if let p = week.pct {
-            drawText("\(Int(p.rounded()))%", font: Theme.mono(13, .bold), color: Theme.load(p / 100),
+            drawText((week.approx ? "≈" : "") + "\(Int(p.rounded()))%", font: Theme.mono(13, .bold), color: Theme.load(p / 100),
                      in: NSRect(x: r.minX + 66, y: -0.5, width: 60, height: 16))
         }
         if let reset = week.reset {
@@ -132,8 +132,16 @@ final class UsagePanelWidget: PanelWidget {
             var x = r.minX
             while x < r.maxX { NSBezierPath(ovalIn: NSRect(x: x, y: 17, width: 2.5, height: 2.5)).fill(); x += 6 }
         }
-        let weekNote = week.pct != nil ? "\(Fmt.tokens(Int64(week.tokens))) tokens this week · from Claude Code"
-            : "\(Fmt.tokens(Int64(week.tokens))) tokens this week · % appears when Claude Code reports it"
+        var weekNote = "\(Fmt.tokens(Int64(week.tokens))) tokens this week"
+        if week.source == "Claude app", let seen = week.seen {
+            weekNote += " · Claude app \(Fmt.ago(Date().timeIntervalSince(seen)))" + (week.approx ? " + Claude Code since" : "")
+        } else if week.source == "Claude Code" {
+            weekNote += " · from Claude Code"
+        } else if week.pct != nil {
+            weekNote += " · worked out from your history"
+        } else {
+            weekNote += " · open the Claude app's usage page once for a %"
+        }
         drawText(weekNote, font: Theme.font(7.5, .medium), color: Theme.dim, in: NSRect(x: r.minX, y: 21, width: r.width, height: 10))
         divider(at: c[1].maxX)
 

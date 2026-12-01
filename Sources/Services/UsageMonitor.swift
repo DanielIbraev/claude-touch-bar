@@ -15,6 +15,7 @@ final class UsageMonitor {
         var minutes: [String: Double] = [:]     // key = minutes since 1970 → cost-weighted tokens (for plan windows)
         var hits: [Hit] = []                    // "usage limit reached" moments (calibrate the plan %)
         var budget5: Double?                    // cost-weighted tokens that fill a 5-hour window (learned from the Claude app's exact %)
+        var budget7: Double?                    // …and the whole week (learned from the Claude app's weekly readings)
     }
 
     /// One plan window (the 5-hour session or the week).
@@ -242,13 +243,15 @@ final class UsageMonitor {
 
     /// Works out the current 5-hour window and week.
     /// 5 hours: the exact % the Claude app last saw (it keeps it on disk), topped up with any Claude Code
-    /// use since then. Weekly: the exact reset moment; the % only when Claude Code reports it (see Plan.status).
+    /// use since then. Weekly: the Claude app's last weekly reading plus Claude Code use since, scaled by how many
+    /// tokens make up 1% of your week (learned from the app's past readings). Claude Code's statusline wins when fresher.
     private func planWindows(now: Date) -> (Window, Window) {
         let mins = cache.minutes.compactMap { k, v in Int(k).map { ($0, v) } }.sorted { $0.0 < $1.0 }
         func sum(_ a: Int, _ b: Int) -> Double { mins.reduce(0) { $1.0 >= a && $1.0 <= b ? $0 + $1.1 : $0 } }
         func median(_ xs: [Double]) -> Double? { let s = xs.filter { $0 > 0 }.sorted(); return s.isEmpty ? nil : s[s.count / 2] }
         let nowMin = Int(now.timeIntervalSince1970 / 60)
         let app = Clock.isDemo ? ClaudeAppUsage.State() : ClaudeAppUsage.read()
+        let samples = Clock.isDemo ? [] : ClaudeAppUsage.history()
 
         var five = Window()
         if let a = app.five, a.resetsAt > now, a.resetsAt.timeIntervalSince(now) <= 5 * 3600 + 120 {
@@ -278,20 +281,68 @@ final class UsageMonitor {
             let recentHits = cache.hits.filter { $0.kind == "five_hour" && $0.at > now.timeIntervalSince1970 - 10 * 86_400 }
             let budget = cache.budget5 ?? median(recentHits.map { h in let r = Int(h.resetsAt / 60); return sum(r - 300, Int(h.at / 60)) })
             if let b = budget, b > 0 { five.pct = five.active ? min(five.tokens / b * 100, 100) : 0; five.source = "estimate" }
+            // The Claude app's own log, if it checked during this window, beats the estimate.
+            if five.active, let s = samples.last(where: { $0.five != nil }), let p = s.five,
+               s.t.timeIntervalSince1970 >= Double(start) * 60, s.t <= now {
+                let after = sum(Int(s.t.timeIntervalSince1970 / 60) + 1, nowMin)
+                let extra = (budget ?? 0) > 0 ? after / budget! * 100 : 0
+                five.pct = min(p + extra, 100); five.approx = extra >= 1; five.seen = s.t; five.source = "Claude app"
+            }
         }
 
-        // Week: resets at the same moment every week (the Claude app knows when); the % comes from Claude Code.
+        // Week: resets at the same moment every week (the Claude app knows when).
         var seven = Window()
+        let week = 7.0 * 86_400
         var anchor = app.weekReset?.timeIntervalSince1970
         if anchor == nil, let h = cache.hits.last(where: { $0.kind.hasPrefix("seven_day") }) { anchor = h.resetsAt }
+        var weekStart = Double(nowMin - 7 * 1440) * 60
         if var r = anchor {
-            while r < now.timeIntervalSince1970 { r += 7 * 86_400 }
+            while r < now.timeIntervalSince1970 { r += week }
             seven.reset = Date(timeIntervalSince1970: r)
-            seven.tokens = sum(Int((r - 7 * 86_400) / 60), nowMin)
-        } else {
-            seven.tokens = sum(nowMin - 7 * 1440, nowMin)
+            weekStart = r - week
         }
+        seven.tokens = sum(Int(weekStart / 60), nowMin)
         seven.active = seven.tokens > 0
+
+        // The weekly %: the Claude app logs what it saw each time it checks your plan. Those readings teach us how
+        // many tokens make up 1% of *your* week (plans differ, and change), and the latest one this week is the
+        // starting point; Claude Code use since then is added on top.
+        if anchor != nil, let first = mins.first?.0 {
+            var byWeek: [Int: [ClaudeAppUsage.Sample]] = [:]
+            for s in samples where s.t.timeIntervalSince1970 < now.timeIntervalSince1970 {
+                let k = Int(ceil((weekStart - s.t.timeIntervalSince1970) / week))   // 0 = this week, 1 = last week…
+                if Int((weekStart - Double(k) * week) / 60) >= first { byWeek[k, default: []].append(s) }
+            }
+            for k in byWeek.keys.sorted() {
+                let ss = byWeek[k]!.sorted { $0.t < $1.t }
+                // A drop inside one "week" means the reset moved (or the plan changed) — don't learn from it.
+                let wk = ss.compactMap(\.week)
+                if zip(wk, wk.dropFirst()).contains(where: { $1 < $0 - 2 }) { continue }
+                let ws = weekStart - Double(k) * week
+                let ratios = ss.compactMap { s -> Double? in
+                    guard let p = s.week, p >= 5 else { return nil }
+                    let used = sum(Int(ws / 60), Int(s.t.timeIntervalSince1970 / 60))
+                    return used > 0 ? used / (p / 100) : nil
+                }
+                if let m = median(ratios) { cache.budget7 = m; break }
+            }
+        }
+        if cache.budget7 == nil, let h = cache.hits.last(where: { $0.kind == "seven_day" }), anchor != nil {
+            var ws = weekStart
+            while ws > h.at { ws -= week }
+            let used = sum(Int(ws / 60), Int(h.at / 60))
+            if used > 0 { cache.budget7 = used }                                  // hitting the limit = 100%
+        }
+        if let last = samples.last(where: { $0.week != nil && $0.t.timeIntervalSince1970 >= weekStart && $0.t <= now }), let p = last.week {
+            let after = sum(Int(last.t.timeIntervalSince1970 / 60) + 1, nowMin)
+            let extra = (cache.budget7 ?? 0) > 0 ? after / cache.budget7! * 100 : 0
+            seven.pct = min(p + extra, 100); seven.approx = extra >= 1; seven.seen = last.t; seven.source = "Claude app"
+            seven.active = true
+        } else if let b = cache.budget7, b > 0, anchor != nil {
+            seven.pct = min(seven.tokens / b * 100, 100); seven.source = "estimate"
+        }
+        let weekBlocked = cache.hits.contains { $0.kind.hasPrefix("seven_day") && $0.resetsAt > now.timeIntervalSince1970 }
+        if seven.source == "estimate", let p = seven.pct, p >= 97, !weekBlocked { seven.pct = nil }
         // Sanity: an estimate that says "full" while you clearly aren't blocked is wrong; show usage instead.
         let blocked = cache.hits.contains { $0.kind == "five_hour" && $0.resetsAt > now.timeIntervalSince1970 }
         if five.source == "estimate", let p = five.pct, p >= 97, !blocked { five.pct = nil }

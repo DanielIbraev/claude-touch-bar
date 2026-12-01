@@ -337,7 +337,7 @@ enum Plan {
             if let p = l.fiveHour, let r = l.fiveHourReset, r > Date(), l.updated > (f.seen ?? .distantPast) {
                 f.pct = p; f.approx = false; f.reset = r; f.active = true; f.seen = l.updated; f.source = "Claude Code"
             }
-            if let p = l.sevenDay, let r = l.sevenDayReset, r > Date() {
+            if let p = l.sevenDay, let r = l.sevenDayReset, r > Date(), l.updated > (w.seen ?? .distantPast) {
                 w.pct = p; w.approx = false; w.reset = r; w.active = true; w.seen = l.updated; w.source = "Claude Code"
             }
         }
