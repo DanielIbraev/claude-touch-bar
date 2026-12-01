@@ -8,7 +8,7 @@ import AppKit
 ///
 /// Uses the exact same widgets as the Touch Bar, driven by mouse instead of touch.
 final class IslandController {
-    enum State { case collapsed, peek, expanded }
+    enum State { case collapsed, peek, expanded, panel }
     enum PeekKind { case claude, music }
 
     let env: Env
@@ -29,6 +29,10 @@ final class IslandController {
     private var lastSecond = 0.0
 
     private var rows: [[Widget]] = []
+    private var panelWidget: Widget?
+    private(set) var panelKind = ""
+    private var mouseNearPanel = false     // the pointer has been on/near the panel since it opened
+    private var farSince: Double?
     private let peekClaude: Widget
     private let peekMusic: Widget
 
@@ -120,17 +124,53 @@ final class IslandController {
         apply(.peek)
     }
 
+    /// "hover" (default) opens the rows when the pointer reaches the notch; "click" waits for a click.
+    private var opensOnHover: Bool { (cfg["open"] as? String) != "click" }
+
     func setHover(_ inside: Bool) {
         hovering = inside
         pendingHover?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            if self.hovering { self.apply(.expanded) }
+            if self.hovering { if self.state != .panel, self.opensOnHover { self.apply(.expanded) } }
             else if self.state == .expanded { self.apply(Clock.t() < self.peekUntil ? .peek : .collapsed) }
+            // .panel closes in tick(), once the pointer has really moved away (it often opens shorter than the rows it came from)
         }
         pendingHover = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + (inside ? 0.08 : 0.45), execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (inside ? 0.08 : 0.6), execute: work)
     }
+
+    /// Click on the island outside a widget: open it (click mode), or jump to the Claude session that needs you.
+    func clicked() {
+        if state == .expanded || state == .panel { return }          // a gap between widgets: nothing
+        if !opensOnHover { apply(.expanded); return }
+        SystemActions.activateOwner(of: env.claude.summary(now: Date()).focusPid)
+    }
+
+    /// The same expanded views the Touch Bar opens (usage, every Claude session, DJ deck, clock, system),
+    /// dropped down from the notch. Closes when the pointer leaves, or after a while untouched.
+    func showPanel(_ kind: String) {
+        guard let c = AppDelegate.panelItems(kind, escW: 0).first else { return }
+        closePanel()
+        var opts = c.options
+        opts["width"] = panelWidth
+        guard let w = Registry.make(WidgetConfig(type: c.type, options: opts), env: env) else { return }
+        w.translatesAutoresizingMaskIntoConstraints = true
+        view.addSubview(w)
+        panelWidget = w
+        panelKind = kind
+        env.lastTouch = Clock.t()
+        mouseNearPanel = false; farSince = nil
+        apply(.panel)
+    }
+
+    private func closePanel() {
+        panelWidget?.removeFromSuperview()
+        panelWidget = nil
+        panelKind = ""
+    }
+
+    private var panelWidth: CGFloat { min(900, screen.frame.width - 60 - 2 * Self.ear - 2 * Self.pad) }
 
     /// Offscreen render of the island in a given state (for README images and tests).
     func snapshot(_ s: State, peek kind: PeekKind = .claude) -> (NSImage, NSSize) {
@@ -200,12 +240,16 @@ final class IslandController {
         let e = Self.ear
         switch s {
         case .collapsed:
-            return NSSize(width: notch.width + 2 * wing + 2 * e, height: notch.height)
+            // No hardware notch (older Mac, or the lid is closed): a slimmer black notch stands in for one.
+            let base = realNotch ? notch.width : 150
+            return NSSize(width: base + 2 * wing + 2 * e, height: notch.height)
         case .peek:
             return NSSize(width: 520 + 2 * e, height: notch.height + 30 + 16)
         case .expanded:
             let n = CGFloat(rows.count)
             return NSSize(width: 520 + 2 * e, height: notch.height + 10 + n * 30 + max(0, n - 1) * Self.gap + 14)
+        case .panel:
+            return NSSize(width: panelWidth + 2 * Self.pad + 2 * e, height: notch.height + 10 + 30 + 14)
         }
     }
 
@@ -236,9 +280,16 @@ final class IslandController {
         let e = Self.ear, p = Self.pad
         let all = [peekClaude, peekMusic] + rows.flatMap { $0 }
         all.forEach { $0.isHidden = true }
+        if s != .panel { closePanel() }
         switch s {
         case .collapsed:
             break
+        case .panel:
+            if let w = panelWidget {
+                w.frame = NSRect(x: e + p, y: notch.height + 10, width: size.width - 2 * e - 2 * p, height: 30)
+                w.isHidden = false
+                w.update()
+            }
         case .peek:
             let w = peekKind == .claude ? peekClaude : peekMusic
             w.frame = NSRect(x: e + p, y: notch.height + 6, width: size.width - 2 * e - 2 * p, height: 30)
@@ -265,6 +316,13 @@ final class IslandController {
         frameCount &+= 1
         let t = Clock.t()
         if state == .peek, t > peekUntil, !hovering { apply(.collapsed) }
+        if state == .panel {
+            let near = hovering || panel.frame.insetBy(dx: -40, dy: -90).contains(NSEvent.mouseLocation)
+            if near { mouseNearPanel = true; farSince = nil } else if mouseNearPanel { farSince = farSince ?? t }
+            let movedAway = farSince.map { t - $0 > 0.6 } ?? false
+            let untouched = !near && t - env.lastTouch > env.prefs.panelSeconds && !env.recountingUsage
+            if movedAway || untouched { apply(Clock.t() < peekUntil ? .peek : .collapsed) }
+        }
         // keep the collapsed width in sync with whether the wings have something to show
         if state == .collapsed, abs(panel.frame.width - frame(for: .collapsed).width) > 0.5 { apply(.collapsed) }
 
@@ -297,11 +355,8 @@ final class IslandView: NSView {
     override func mouseEntered(with event: NSEvent) { controller?.setHover(true) }
     override func mouseExited(with event: NSEvent) { controller?.setHover(false) }
 
-    /// Clicking the collapsed island jumps to the Claude session that needs you / just finished.
-    override func mouseUp(with event: NSEvent) {
-        guard let c = controller, c.state != .expanded else { return }
-        SystemActions.activateOwner(of: c.env.claude.summary(now: Date()).focusPid)
-    }
+    /// Clicking the island itself (not a widget): open it, or jump to the Claude session that needs you.
+    override func mouseUp(with event: NSEvent) { controller?.clicked() }
 
     static func shape(in r: NSRect, ear e: CGFloat, radius: CGFloat) -> NSBezierPath {
         let p = NSBezierPath()
@@ -322,6 +377,7 @@ final class IslandView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let c = controller, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let radius: CGFloat = c.state == .collapsed ? 10 : 22
+
         NSColor.black.setFill()
         Self.shape(in: bounds, ear: IslandController.ear, radius: radius).fill()
         guard c.state == .collapsed, c.wingsVisible else { return }

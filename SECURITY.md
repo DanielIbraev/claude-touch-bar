@@ -7,7 +7,7 @@ check it before you install it.
 | Data | Why |
 |---|---|
 | `~/.claude/sessions/*.json` | Live status of your Claude Code sessions (working / done) |
-| `~/.claude/projects/**/*.jsonl` | Token counts for the usage widget (only the `usage` numbers and timestamps are kept) |
+| `~/.claude/projects/**/*.jsonl` | Token counts for the usage widget (only the `usage` numbers and timestamps are kept). For the Claude panel, the end of each **open** session's transcript is read to show your last prompt and Claude's current step; it stays in memory, is never written anywhere, and is forgotten when the session closes |
 | `~/Library/Application Support/Claude/Local Storage/leveldb` | **Read-only.** The Claude desktop app's own local storage, scanned only for its usage record (5-hour %, when it was seen, and reset times). Nothing else in it is kept, and nothing is sent anywhere |
 | `~/Library/Application Support/Claude/plan-usage-history.json` | **Read-only.** The Claude app's own log of the 5-hour and weekly % it has seen (no messages, no account details). Used to show your weekly limit. Nothing is sent anywhere |
 | IOKit battery registry (`AppleSmartBattery`) | Battery health, cycle count, temperature and charger watts in the clock & battery view |

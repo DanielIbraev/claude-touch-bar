@@ -24,6 +24,20 @@ if args.contains("--plan") {
     exit(0)
 }
 
+// What the Claude panel would show right now: ClaudeBar --sessions
+if args.contains("--sessions") {
+    let m = ClaudeMonitor()
+    m.wantActivityUntil = Clock.t() + 10
+    m.poll()
+    for r in m.rows {
+        print("[\(r.kind)] \(r.project) · \(r.name.isEmpty ? "-" : r.name) (pid \(r.pid), \(r.entrypoint))")
+        print("    asked: \(r.task.isEmpty ? "-" : r.task)")
+        print("    now:   \(r.now.isEmpty ? "-" : r.now)")
+    }
+    print(m.summary(now: Date()).subtitle)
+    exit(0)
+}
+
 if args.contains("--selftest") {
     exit(SelfTest.run())
 }
@@ -100,11 +114,14 @@ if let dir = value("--render-island") {
     let shots: [(String, IslandController.State, IslandController.PeekKind, Double)] = [
         ("island-collapsed", .collapsed, .claude, 1.0), ("island-done", .peek, .claude, 4.5),
         ("island-attention", .peek, .claude, 7.5), ("island-music", .peek, .music, 1.0), ("island-expanded", .expanded, .claude, 1.0),
+        ("island-panel-claude", .panel, .claude, 1.0), ("island-panel-usage", .panel, .claude, 1.0),
     ]
     for (name, st, kind, t) in shots {
         Clock.demoTime = t
         island.setNotchForPreview(NSSize(width: notchW, height: notchH))
+        if st == .panel { island.showPanel(name.hasSuffix("usage") ? "usage" : "claude") }
         let (img, sz) = island.snapshot(st, peek: kind)
+        let W: CGFloat = max(W, sz.width + 40)
         let H: CGFloat = max(230, sz.height + 40)
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(W * 2), pixelsHigh: Int(H * 2), bitsPerSample: 8, samplesPerPixel: 4,
                                    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -224,7 +241,7 @@ if let out = value("--contact-sheet") {
 if let dir = value("--render-panel") {
     _ = NSApplication.shared
     Clock.demoTime = 0
-    for kind in ["usage", "time", "dj", "system"] {
+    for kind in ["usage", "time", "dj", "system", "claude"] {
         let items = [WidgetConfig(type: "page", options: ["target": "__back", "symbol": "xmark"])] + AppDelegate.panelItems(kind, escW: 0)
         let bar = PreviewBar(page: PageConfig(name: kind, items: items), env: Env())
         var rep = bar.render(at: 0)

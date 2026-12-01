@@ -171,8 +171,10 @@ enum SelfTest {
         try? FileManager.default.removeItem(at: scratch)
 
         print("Claude")
-        let cm = ClaudeMonitor(); cm.poll()
+        let cm = ClaudeMonitor(); cm.wantActivityUntil = Clock.t() + 10; cm.poll()
         check(true, "sessions found: \(cm.sessions.count) (\(cm.sessions.values.map(\.status).joined(separator: ", ")))")
+        let withActivity = cm.rows.filter { !$0.now.isEmpty || !$0.task.isEmpty }.count
+        check(cm.sessions.isEmpty || withActivity > 0, "Claude panel: what each session is doing (\(withActivity) of \(cm.sessions.count))", warnOnly: true)
         check(FileManager.default.isExecutableFile(atPath: NSHomeDirectory() + "/.claudebar/hook.sh"), "hook script installed", warnOnly: true)
         let settings = (try? String(contentsOfFile: NSHomeDirectory() + "/.claude/settings.json")) ?? ""
         check(settings.contains(".claudebar/hook.sh"), "hooks registered in ~/.claude/settings.json", warnOnly: true)

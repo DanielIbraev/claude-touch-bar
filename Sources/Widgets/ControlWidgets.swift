@@ -84,7 +84,7 @@ class SliderWidget: Widget {
     func altAction() {}                          // icon tap (slider) / hold (compact)
     var altActive: Bool { false }
     /// Compact style: what a tap and a hold do. Default: tap opens the full-width panel, hold runs the alt action.
-    func compactTap() { if let k = panelKind, env.app?.expand(k) != true { altAction() } }   // no Touch Bar (notch island): alt action
+    func compactTap() { guard let k = panelKind, env.app?.expand(k) == true else { altAction(); return } }   // no panel / no Touch Bar: alt action
     func compactHold() { altAction() }
 
     required init(config: WidgetConfig, env: Env) {
@@ -141,7 +141,7 @@ class SliderWidget: Widget {
 
     override func tapped(at p: NSPoint) {}
     override func swiped(_ dx: CGFloat) {}
-    override func longPressed() {}
+    override func longPressed() -> Bool { true }   // sliders handle their own touches
 
     private func setAbsolute(_ x: CGFloat) { set(Float((x - 28) / (bounds.width - 40))) }
     private func set(_ v: Float) {
@@ -247,7 +247,11 @@ final class OutputDeviceWidget: Widget {
 
     override func update() {
         if Clock.isDemo { name = "AirPods Pro"; count = 3; needsDisplay = true; return }
-        if let cur = AudioDevices.current { name = AudioDevices.name(cur) }
+        if let cur = AudioDevices.current {
+            // "MacBook Pro Speakers" → "Speakers": the Mac's own name doesn't fit and says nothing
+            name = AudioDevices.name(cur)
+            for pre in ["MacBook Pro ", "MacBook Air ", "MacBook ", "Mac mini ", "Mac Studio ", "iMac "] where name.hasPrefix(pre) { name = String(name.dropFirst(pre.count)); break }
+        }
         count = AudioDevices.outputs.count
         needsDisplay = true
     }
@@ -260,7 +264,7 @@ final class OutputDeviceWidget: Widget {
         update()
     }
 
-    override func defaultHold() { Actions.perform("url:x-apple.systempreferences:com.apple.Sound-Settings.extension", env: env) }
+    override func defaultHold() -> Bool { Actions.perform("url:x-apple.systempreferences:com.apple.Sound-Settings.extension", env: env); return true }
 
     override func draw(_ dirtyRect: NSRect) {
         panel()
@@ -298,7 +302,7 @@ final class CaffeinateWidget: IconButtonWidget {
     }
     override var isActive: Bool { env.caffeine.isOn }
     override func defaultTap(at p: NSPoint) { env.caffeine.toggle() }
-    override func defaultHold() { env.caffeine.start(for: (config.number("holdMinutes") ?? 60) * 60); needsDisplay = true }
+    override func defaultHold() -> Bool { env.caffeine.start(for: (config.number("holdMinutes") ?? 60) * 60); needsDisplay = true; return true }
 }
 
 final class DarkModeWidget: IconButtonWidget {
@@ -362,12 +366,13 @@ final class EscWidget: KeyWidget {
 final class FKeysWidget: Widget {
     override class var defaultWidth: CGFloat { 900 }
     private var down: Int?
-    private var count: Int { Int(config.number("count") ?? 12) }
+    private var count: Int { max(1, min(20, Int(config.number("count") ?? 12))) }
 
     private func index(_ p: NSPoint) -> Int { min(count - 1, max(0, Int(p.x / (bounds.width / CGFloat(count))))) }
     override func touchDown(_ p: NSPoint) { down = index(p); needsDisplay = true }
     override func touchUp(_ p: NSPoint?) { down = nil; needsDisplay = true }
     override func tapped(at p: NSPoint) {
+        if let a = config.string("tap") { Actions.perform(a, env: env); return }
         if !AXIsProcessTrusted() { Keyboard.ensureTrusted(); return }
         Keyboard.press(combo: "f\(index(p) + 1)")
     }
@@ -437,7 +442,7 @@ final class AppWidget: Widget {
             Theme.text.setFill()
             NSBezierPath(ovalIn: NSRect(x: bounds.midX - 1.3, y: 27, width: 2.6, height: 2.6)).fill()
         }
-        else { drawText("?", font: Theme.font(12, .bold), color: Theme.dim, in: bounds.insetBy(dx: 0, dy: 7), align: .center) }
+        if appIcon == nil { drawText("?", font: Theme.font(12, .bold), color: Theme.dim, in: bounds.insetBy(dx: 0, dy: 7), align: .center) }
     }
 }
 
@@ -454,7 +459,7 @@ final class DockWidget: Widget {
 
     override func defaultTap(at p: NSPoint) {
         let i = Int((p.x - 4) / slot)
-        guard apps.indices.contains(i) else { return }
+        guard apps.indices.contains(i), p.x >= 4, 4 + CGFloat(i + 1) * slot <= bounds.width else { return }   // only icons you can see
         apps[i].unhide()
         apps[i].activate()
     }

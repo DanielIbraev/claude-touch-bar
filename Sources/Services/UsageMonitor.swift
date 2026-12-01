@@ -352,18 +352,43 @@ final class UsageMonitor {
         let app = Clock.isDemo ? ClaudeAppUsage.State() : ClaudeAppUsage.read()
         let samples = Clock.isDemo ? [] : ClaudeAppUsage.history()
 
+        // How many tokens make up your 5-hour window: every reading the Claude app took (its live one and its
+        // history log) against the Claude Code use in that window. The median of the last 7 from the past 2 weeks;
+        // one reading alone is noisy (chat use isn't in the transcripts), and full (100%) readings are capped.
+        func windowStart(at t: Int) -> Int? {
+            var end: Int?, start = 0
+            for (m, _) in mins where m > t - 24 * 60 && m <= t { if end == nil || m >= end! { start = (m / 10) * 10; end = start + 300 } }
+            if let e = end, t < e { return start }
+            return nil
+        }
+        var hist: [(Double, Double)] = []
+        if let first = mins.first?.0 {
+            for s in samples {
+                guard let p = s.five, p >= 5, p < 98 else { continue }
+                let t = Int(s.t.timeIntervalSince1970 / 60)
+                guard t >= first, let st = windowStart(at: t) else { continue }
+                let used = sum(st, t)
+                if used > 0 { hist.append((s.t.timeIntervalSince1970, used / (p / 100))) }
+            }
+        }
+        func calibrate() {
+            let cals = ((cache.cal5 ?? []).map { ($0.t, $0.used / ($0.pct / 100)) } + hist)
+                .filter { $0.0 > now.timeIntervalSince1970 - 14 * 86_400 }.sorted { $0.0 < $1.0 }
+            if let b = median(cals.suffix(7).map(\.1)) { cache.budget5 = b }
+        }
+        calibrate()
+
         var five = Window()
         if let a = app.five, a.resetsAt > now, a.resetsAt.timeIntervalSince(now) <= 5 * 3600 + 120 {
             let start = Int(a.resetsAt.timeIntervalSince1970 / 60) - 300
             let obs = Int(a.observedAt.timeIntervalSince1970 / 60)
             let before = sum(start, obs), after = sum(obs + 1, nowMin)
             // Remember each reading; the plan size is the median of the last few (one early reading alone is noisy).
-            if before > 0, a.utilization >= 0.05 {
-                var cal = (cache.cal5 ?? []).filter { $0.t > now.timeIntervalSince1970 - 14 * 86_400 && abs($0.t - a.observedAt.timeIntervalSince1970) > 1 }
+            if before > 0, a.utilization >= 0.05, a.utilization < 0.98 {
+                var cal = (cache.cal5 ?? []).filter { abs($0.t - a.observedAt.timeIntervalSince1970) > 1 }
                 cal.append(Cal(t: a.observedAt.timeIntervalSince1970, pct: a.utilization * 100, used: before))
-                cal.sort { $0.t < $1.t }
-                cache.cal5 = Array(cal.suffix(12))
-                cache.budget5 = median(cache.cal5!.suffix(5).map { $0.used / ($0.pct / 100) })
+                cache.cal5 = Array(cal.sorted { $0.t < $1.t }.suffix(12))
+                calibrate()
             }
             var pct = a.utilization * 100
             var extra = 0.0
@@ -372,16 +397,13 @@ final class UsageMonitor {
             five = Window(pct: min(pct, 100), approx: extra >= 1, tokens: sum(start, nowMin), reset: a.resetsAt,
                           active: true, seen: a.observedAt, source: "Claude app")
         } else {
-            // No fresh reading: the window starts with your first message (rounded to 10 min) and resets 5 hours later.
-            var end: Int?
-            var start = 0
-            for (m, _) in mins where m > nowMin - 24 * 60 && m <= nowMin {
-                if end == nil || m >= end! { start = (m / 10) * 10; end = start + 300 }
-            }
-            if let e = end, nowMin < e {
+            // No fresh reading: the window starts with your first message (to the 10 minutes, like the Claude app's
+            // own reset times) and resets 5 hours later. Chat use isn't in the transcripts, so it can start earlier.
+            let start = windowStart(at: nowMin) ?? 0
+            if start > 0 {
                 five.active = true
                 five.tokens = sum(start, nowMin)
-                five.reset = Date(timeIntervalSince1970: Double(e) * 60)
+                five.reset = Date(timeIntervalSince1970: Double(start + 300) * 60)
             }
             // Fill level from the plan size the Claude app taught us; else from recent limit hits.
             let recentHits = cache.hits.filter { $0.kind == "five_hour" && $0.at > now.timeIntervalSince1970 - 10 * 86_400 }

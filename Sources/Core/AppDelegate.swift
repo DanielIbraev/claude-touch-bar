@@ -43,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         startIsland()
 
         env.claude.onDone = { [weak self] _ in
-            if self?.config.chime == true { NSSound(named: "Glass")?.play() }
+            if let c = self?.config, c.chime { NSSound(named: c.prefs.chimeSound)?.play() }
             self?.restoreIfMinimized()
             self?.island?.peek(.claude, seconds: 5)
         }
@@ -100,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
 
     private func startIsland() {
         let mode = (config.island["mode"] as? String) ?? "auto"
-        guard islandDemo || mode == "on" || (mode == "auto" && !hasTouchBar) else { island?.hide(); island = nil; return }
+        guard islandDemo || mode == "on" || (mode == "auto" && !touchBarUsable) else { island?.hide(); island = nil; return }
         island?.hide()
         let i = IslandController(env: env, config: config.island, simulate: islandDemo && IslandController.findNotch() == nil)
         island = i
@@ -113,6 +113,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
                 case "peek": self?.island?.force(.peek, peek: .claude)
                 case "music": self?.island?.force(.peek, peek: .music)
                 case "quit": NSApp.terminate(nil)
+                case let cmd? where cmd.hasPrefix("panel:"):
+                    self?.island?.showPanel(String(cmd.dropFirst(6)))
                 case let cmd? where cmd.hasPrefix("click:"):
                     self?.island?.force(.expanded)
                     self?.island?.testClick(widget: String(cmd.dropFirst(6)))
@@ -158,6 +160,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     private func loadConfig() {
         let (c, err) = AppConfig.load()
         config = c
+        env.prefs = c.prefs
+        env.claude.showActivity = c.prefs.activityInStatus
         configError = err
         chimeItem?.state = c.chime ? .on : .off
         configMtime = (try? FileManager.default.attributesOfItem(atPath: AppConfig.url.path))?[.modificationDate] as? Date
@@ -221,9 +225,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     /// Opens a widget's expanded view on the Touch Bar. Returns false where there's no Touch Bar
     /// (e.g. in the notch island), so the widget can do its plain action instead.
     @discardableResult func expand(_ kind: String) -> Bool {
+        if touchBarUsable { openPanel(kind); return true }
+        // No Touch Bar on screen: the notch island shows the same view.
+        if let island, !Self.panelItems(kind, escW: 0).isEmpty { island.showPanel(kind); return true }
+        return false
+    }
+
+    /// A Touch Bar you can actually see: the Mac has one and its built-in screen is on (not lid-closed on a monitor).
+    var touchBarUsable: Bool {
         guard hasTouchBar, !islandDemo else { return false }
-        openPanel(kind)
-        return true
+        return NSScreen.screens.contains { s in
+            (s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { CGDisplayIsBuiltin($0.uint32Value) != 0 } ?? false
+        }
     }
 
     /// Seconds without a touch before a panel closes itself.
@@ -235,6 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         case "usage": return [WidgetConfig(type: "usage-panel", options: ["width": full])]
         case "time": return [WidgetConfig(type: "time-panel", options: ["width": full])]
         case "dj", "sound": return [WidgetConfig(type: "dj-board", options: ["width": full])]
+        case "claude", "sessions": return [WidgetConfig(type: "claude-panel", options: ["width": full])]
         case "system": return [WidgetConfig(type: "system-panel", options: ["width": full])]
         default: return []
         }
@@ -244,7 +258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         let escW: CGFloat = (config.escButton == "always" || (config.escButton == "auto" && Self.needsEsc)) ? 60 : 0
         var items: [WidgetConfig] = [WidgetConfig(type: "page", options: ["target": "__back", "symbol": "xmark"])]
         let expanded = Self.panelItems(kind, escW: escW)
-        panelTimeout = expanded.isEmpty ? 4 : 12
+        panelTimeout = expanded.isEmpty ? 4 : config.prefs.panelSeconds
         switch kind {
         case _ where !expanded.isEmpty:
             items += expanded
@@ -367,7 +381,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
 
     /// Displays changed (lid closed, monitor plugged in): re-seat the notch island, then do the wake routine.
     @objc private func screensChanged() {
-        if island != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.startIsland() } }
+        // re-seat the island, and in "auto" bring it up when the lid closes (Touch Bar off) or drop it when it opens
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.startIsland() }
         wake()
     }
 
@@ -425,7 +440,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         case "app-keys": minimize()
         case "intro", "boot": playIntro()
         case "config", "customize": openCustomizer()
-        case "panel": openPanel(url.pathComponents.dropFirst().first ?? "brightness"); present()
+        case "panel":
+            let kind = url.pathComponents.dropFirst().first ?? "brightness"
+            if touchBarUsable { openPanel(kind); present() } else { expand(kind) }
         case "brightness", "volume":
             if let v = url.pathComponents.dropFirst().first.flatMap(Float.init) {
                 let f = v > 1 ? v / 100 : v

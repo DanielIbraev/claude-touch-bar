@@ -118,9 +118,16 @@ final class ClaudeWidget: Widget {
             tapMood = (r.mood, r.until)
             quip = (r.quip, r.until)
             needsDisplay = true
-        } else {
+        } else if env.prefs.claudeTap == "jump" || env.app?.expand("claude") != true {
             SystemActions.activateOwner(of: env.claude.summary(now: Date()).focusPid)
         }
+    }
+
+    /// Hold: straight to the session that needs you (or the panel, if tapping already jumps).
+    override func defaultHold() -> Bool {
+        if env.prefs.claudeTap == "jump", env.app?.expand("claude") == true { return true }
+        SystemActions.activateOwner(of: env.claude.summary(now: Date()).focusPid)
+        return true
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -263,7 +270,7 @@ final class ClawdWidget: Widget {
                                               "coffee": .coffee, "charged": .charged]
     private let pokes = ClawdPokes()
     override func defaultTap(at p: NSPoint) { let r = pokes.poke(env); tapMood = (r.mood, r.until) }
-    override func defaultHold() { SystemActions.activateOwner(of: env.claude.summary(now: Date()).focusPid) }
+    override func defaultHold() -> Bool { SystemActions.activateOwner(of: env.claude.summary(now: Date()).focusPid); return true }
     override func draw(_ dirtyRect: NSRect) { if config.bool("panel") == true { panel() } }
 }
 
@@ -305,7 +312,8 @@ final class ClaudeUsageWidget: Widget {
 
         var x: CGFloat = 7
         let plan = Plan.status(env)
-        let win = mode == .week ? plan.week : plan.five
+        let ring = env.prefs.usageRing
+        let win = ring == "week" ? plan.week : (ring == "5h" ? plan.five : (mode == .week ? plan.week : plan.five))
         if let pct = win.pct {
             Ring.draw(center: NSPoint(x: x + 10.5, y: 15), radius: 9, value: pct / 100, color: Theme.load(pct / 100))
             drawText("\(Int(pct.rounded()))", font: Theme.mono(8, .bold), color: Theme.text,
@@ -318,7 +326,8 @@ final class ClaudeUsageWidget: Widget {
         drawText(value, font: vf, color: Theme.text, in: NSRect(x: x, y: 1.5, width: 70, height: 16))
         drawText("tok", font: Theme.font(8.5, .medium), color: Theme.dim,
                  in: NSRect(x: x + textWidth(value, font: vf) + 2.5, y: 5.2, width: 20, height: 11))
-        drawText(s.ready ? "\(label) \(bucket.prompts)⏎" : "scanning…", font: Theme.font(8.5, .medium), color: Theme.dim,
+        let prompts = bucket.prompts >= 1000 ? String(format: "%.1fK", Double(bucket.prompts) / 1000) : "\(bucket.prompts)"
+        drawText(s.ready ? (win.pct != nil && bucket.prompts >= 100 ? "\(prompts)⏎" : "\(label) \(prompts)⏎") : "scanning…", font: Theme.font(8.5, .medium), color: Theme.dim,
                  in: NSRect(x: x, y: 16.5, width: bounds.width - x - 52, height: 12))
 
         Sparkline.bars(bars, in: NSRect(x: bounds.width - 50, y: 5, width: 44, height: 20), highlight: current)
@@ -383,9 +392,15 @@ final class ClaudeLimitsWidget: Widget {
 final class ClaudeSessionsWidget: Widget {
     override class var defaultWidth: CGFloat { 96 }
     override var wantsAnimation: Bool { true }
-    override func animate(frame: Int) { if frame % 3 == 0 { needsDisplay = true } }
-    /// Tap: jump to the session that needs you (or just finished / is working) — its own terminal tab or the Claude app.
-    override func defaultTap(at p: NSPoint) { SystemActions.activateOwner(of: env.claude.summary(now: Date()).focusPid) }
+    override func animate(frame: Int) {   // dots only pulse while something is working or waiting
+        guard frame % 3 == 0 else { return }
+        if Clock.isDemo || env.claude.sessionStates.contains(where: { $0.1 == .working || $0.1 == .attention }) { needsDisplay = true }
+    }
+    /// Tap: every session on one view (what each is doing). Hold: jump to the one that needs you.
+    override func defaultTap(at p: NSPoint) {
+        if env.app?.expand("claude") != true { SystemActions.activateOwner(of: env.claude.summary(now: Date()).focusPid) }
+    }
+    override func defaultHold() -> Bool { SystemActions.activateOwner(of: env.claude.summary(now: Date()).focusPid); return true }
 
     override func draw(_ dirtyRect: NSRect) {
         panel()
@@ -427,7 +442,7 @@ final class ClaudeAppWidget: IconButtonWidget {
         }
     }
 
-    override func defaultHold() { if let u = URL(string: "https://claude.ai/new") { NSWorkspace.shared.open(u) } }
+    override func defaultHold() -> Bool { if let u = URL(string: "https://claude.ai/new") { NSWorkspace.shared.open(u) }; return true }
 }
 
 // MARK: - claude-new
@@ -441,18 +456,23 @@ final class ClaudeNewWidget: IconButtonWidget {
         let dir = ((config.string("dir") ?? "~") as NSString).expandingTildeInPath
         let cmd = config.string("command") ?? "claude"
         let app = config.string("app") ?? "Terminal"
-        if app == "Terminal" {
-            // Shell-quote the folder (spaces, apostrophes), then escape for the AppleScript string.
-            let shell = "cd '" + dir.replacingOccurrences(of: "'", with: "'\\''") + "' && " + cmd
-            let script = shell.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-            DispatchQueue.global(qos: .userInitiated).async {   // Terminal (and its permission prompt) can take a while
-                MediaMonitor.osascript("""
+        // Shell-quote the folder (spaces, apostrophes), then escape for the AppleScript string.
+        let shell = "cd '" + dir.replacingOccurrences(of: "'", with: "'\\''") + "' && " + cmd
+        let script = shell.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        if app == "Terminal" || app == "iTerm" || app == "iTerm2" {
+            let body = app == "Terminal" ? """
                 tell application "Terminal"
                   activate
                   do script "\(script)"
                 end tell
-                """)
-            }
+                """ : """
+                tell application "iTerm"
+                  activate
+                  set w to (create window with default profile)
+                  tell current session of w to write text "\(script)"
+                end tell
+                """
+            DispatchQueue.global(qos: .userInitiated).async { MediaMonitor.osascript(body) }   // (and its permission prompt) can take a while
         } else {
             SystemActions.run("/usr/bin/open", ["-a", app, dir])
         }

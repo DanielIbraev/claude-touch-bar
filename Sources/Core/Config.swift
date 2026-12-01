@@ -46,6 +46,30 @@ struct PageConfig {
     let items: [WidgetConfig]
 }
 
+/// Smaller behaviour settings (all optional in config.json; Customize… edits them).
+struct Prefs {
+    var claudeTap = "panel"        // tapping the Claude status: "panel" (every session) | "jump" (straight to the one that needs you)
+    var showIdleSessions = true    // Claude panel: also list sessions that are just sitting open
+    var panelSeconds: Double = 12  // expanded views close after this long without a touch
+    var chimeSound = "Glass"       // macOS sound played when Claude finishes (if chime is on)
+    var activityInStatus = true    // Claude status: show what Claude is doing ("Editing Foo.swift") under the timer
+    var usageRing = "auto"         // claude-usage ring: "auto" (follows what it shows) | "5h" | "week"
+
+    init() {}
+    init(_ root: [String: Any]) {
+        claudeTap = root["claudeTap"] as? String ?? claudeTap
+        showIdleSessions = (root["showIdleSessions"] as? NSNumber)?.boolValue ?? showIdleSessions
+        panelSeconds = min(120, max(3, (root["panelSeconds"] as? NSNumber)?.doubleValue ?? panelSeconds))
+        chimeSound = root["chimeSound"] as? String ?? chimeSound
+        activityInStatus = (root["activityInStatus"] as? NSNumber)?.boolValue ?? activityInStatus
+        usageRing = root["usageRing"] as? String ?? usageRing
+    }
+    func write(into root: inout [String: Any]) {
+        root["claudeTap"] = claudeTap; root["showIdleSessions"] = showIdleSessions; root["panelSeconds"] = panelSeconds
+        root["chimeSound"] = chimeSound; root["activityInStatus"] = activityInStatus; root["usageRing"] = usageRing
+    }
+}
+
 struct AppConfig {
     var pages: [PageConfig] = []
     var accent: NSColor?
@@ -55,6 +79,7 @@ struct AppConfig {
     var keepAwake = false          // stop macOS dimming the Touch Bar while you're using the Mac
     var bootAnimation = true       // 5-second intro where Clawd builds the bar
     var island: [String: Any] = [:] // Dynamic-Island mode for notch Macs (see README)
+    var prefs = Prefs()
 
     static var dir: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claudebar") }
     /// Tests point this at a scratch copy so they never touch your real settings.
@@ -90,6 +115,7 @@ struct AppConfig {
         c.keepAwake = (root["keepAwake"] as? NSNumber)?.boolValue ?? false
         c.bootAnimation = (root["bootAnimation"] as? NSNumber)?.boolValue ?? true
         c.island = root["island"] as? [String: Any] ?? [:]
+        c.prefs = Prefs(root)
         for p in root["pages"] as? [[String: Any]] ?? [] {
             let items = (p["items"] as? [Any] ?? []).compactMap(WidgetConfig.init)
             c.pages.append(PageConfig(name: p["name"] as? String ?? "page\(c.pages.count + 1)", items: items))

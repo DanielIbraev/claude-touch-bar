@@ -31,6 +31,7 @@ enum Demo {
 final class Env {
     weak var app: AppDelegate?
     var lastTouch = 0.0
+    var prefs = Prefs()
     private var pollers: [(Double, () -> Void)] = []   // (interval, fn)
     private var lastPoll: [Int: Double] = [:]
 

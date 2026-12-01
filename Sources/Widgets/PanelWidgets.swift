@@ -71,6 +71,9 @@ final class UsagePanelWidget: PanelWidget {
     }
 
     private var cols: [NSRect] { columns([1.15, 1.05, 1]) }
+    // follow the Mac's 12/24-hour setting
+    private static let timeFmt: DateFormatter = { let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("jmm"); return f }()
+    private static let dayTimeFmt: DateFormatter = { let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("EEE jmm"); return f }()
 
     /// Tap: count every Claude Code transcript again from scratch and re-read the Claude app's latest numbers.
     override func defaultTap(at p: NSPoint) {
@@ -89,8 +92,7 @@ final class UsagePanelWidget: PanelWidget {
         let (five, week) = Plan.status(env)
         let snap = env.usage.snapshot
         let c = cols
-        let tf = DateFormatter(); tf.dateFormat = "h:mm a"
-        let wf = DateFormatter(); wf.dateFormat = "EEE h:mm a"
+        let tf = Self.timeFmt, wf = Self.dayTimeFmt
 
         // 5-hour
         var r = c[0].insetBy(dx: 6, dy: 0)
@@ -328,6 +330,12 @@ final class TimePanelWidget: PanelWidget {
 /// Your sound, as a little DJ deck: the record spins with what's playing, transport buttons,
 /// stereo VU meters, a master fader for the volume and the output you're playing to.
 final class DJBoardWidget: PanelWidget {
+    /// Audio device details are read once a second, not on every frame drawn.
+    private var audio: (name: String, rate: Double, count: Int) = ("Speakers", 0, 1)
+    private func readAudio() {
+        guard !Clock.isDemo else { return }
+        audio = (AudioDevices.current.map(AudioDevices.name) ?? "Speakers", AudioDevices.sampleRate, AudioDevices.outputs.count)
+    }
     override var smooth: Bool { env.media.track?.playing == true }
     override var clawdMood: Clawd.Mood { env.media.track?.playing == true ? .jam : .idle }
 
@@ -383,6 +391,7 @@ final class DJBoardWidget: PanelWidget {
     }
 
     override func update() {
+        readAudio()
         if Clock.isDemo { volume = 0.62; muted = false }
         else if !dragging, Clock.t() - lastWrite > 1.2 {
             volume = Volume.get() ?? volume
@@ -450,9 +459,10 @@ final class DJBoardWidget: PanelWidget {
         if dx < 0 { env.media.next(); flash("next ⏭") } else { env.media.previous(); flash("⏮ previous") }
     }
 
-    override func longPressed() {
-        if gestureOnFader || dragging { return }
+    override func longPressed() -> Bool {
+        if gestureOnFader || dragging { return true }
         env.media.openPlayer()
+        return true
     }
 
     private func flash(_ s: String) { flashText = s; flashUntil = Clock.t() + 1.2 }
@@ -590,11 +600,11 @@ final class DJBoardWidget: PanelWidget {
         // output
         let o = l.output
         panel(o, color: pressedZone == .output ? Theme.panelHi : Theme.panel, radius: 5)
-        let name = Clock.isDemo ? "AirPods Pro" : (AudioDevices.current.map(AudioDevices.name) ?? "Speakers")
+        let name = Clock.isDemo ? "AirPods Pro" : audio.name
         icon(AudioDevices.symbol(for: name), size: 12, color: Theme.text, at: NSPoint(x: o.minX + 14, y: o.midY))
         drawText(name, font: Theme.font(9.5, .semibold), color: Theme.text, in: NSRect(x: o.minX + 26, y: 2.5, width: o.width - 30, height: 13))
-        let rate = Clock.isDemo ? 48_000 : AudioDevices.sampleRate
-        let detail = (rate > 0 ? String(format: "%g kHz · ", rate / 1000) : "") + (AudioDevices.outputs.count > 1 ? "tap to switch" : "output")
+        let rate = Clock.isDemo ? 48_000 : audio.rate
+        let detail = (rate > 0 ? String(format: "%g kHz · ", rate / 1000) : "") + (audio.count > 1 || Clock.isDemo ? "tap to switch" : "output")
         drawText(detail, font: Theme.font(7.5, .medium), color: Theme.dim, in: NSRect(x: o.minX + 26, y: 15, width: o.width - 30, height: 10))
     }
 }
@@ -614,6 +624,10 @@ extension AudioDevices {
 // MARK: - System
 
 final class SystemPanelWidget: PanelWidget {
+    // disk space and the local IP change slowly: read them every few seconds, not per frame
+    private var disk: (Int64, Int64) = (0, 1)
+    private var ip: String?
+    private var slowRead = -100.0
     private var top: [(String, Double)] = []
     private var lastTop = -100.0
     override var clawdMood: Clawd.Mood {
@@ -630,6 +644,7 @@ final class SystemPanelWidget: PanelWidget {
 
     override func update() {
         super.update()
+        if !Clock.isDemo, Clock.t() - slowRead >= 5 { slowRead = Clock.t(); disk = SystemMonitor.disk; ip = NetworkWidget.localIP }
         guard Clock.t() - lastTop > 3 else { return }
         lastTop = Clock.t()
         if Clock.isDemo { top = [("Xcode", 41), ("Claude", 12), ("Safari", 6)]; return }
@@ -683,7 +698,7 @@ final class SystemPanelWidget: PanelWidget {
 
         // Disk
         r = c[2].insetBy(dx: 8, dy: 0)
-        let (free, size) = Clock.isDemo ? (Int64(312e9), Int64(1e12)) : SystemMonitor.disk
+        let (free, size) = Clock.isDemo ? (Int64(312e9), Int64(1e12)) : disk
         let used = size > 0 ? 1 - Double(free) / Double(size) : 0
         caption("STORAGE", x: r.minX, y: 2.5, w: 50)
         drawText(Fmt.bytes(free) + " free", font: Theme.font(9.5, .semibold), color: Theme.text, in: NSRect(x: r.minX, y: 10, width: r.width, height: 13))
@@ -695,7 +710,7 @@ final class SystemPanelWidget: PanelWidget {
         caption("NETWORK", x: r.minX, y: 2.5, w: 50)
         drawText("↓ " + NetworkMonitor.rate(env.network.down) + "   ↑ " + NetworkMonitor.rate(env.network.up), font: Theme.mono(9, .semibold),
                  color: Theme.text, in: NSRect(x: r.minX, y: 10, width: r.width, height: 12))
-        caption(Clock.isDemo ? "192.168.1.24" : (NetworkWidget.localIP ?? "OFFLINE"), x: r.minX, y: 21.5, w: r.width)
+        caption(Clock.isDemo ? "192.168.1.24" : (ip ?? "OFFLINE"), x: r.minX, y: 21.5, w: r.width)
         divider(at: c[3].maxX)
 
         // Uptime
@@ -704,5 +719,124 @@ final class SystemPanelWidget: PanelWidget {
         let d = Int(u) / 86_400, h = (Int(u) / 3600) % 24, m = (Int(u) / 60) % 60
         caption("UP FOR", x: r.minX, y: 2.5, w: 50)
         drawText(d > 0 ? "\(d)d \(h)h" : "\(h)h \(m)m", font: Theme.mono(12, .semibold), color: Theme.text, in: NSRect(x: r.minX, y: 12, width: r.width, height: 16))
+    }
+}
+
+// MARK: - Claude: every session at once
+
+/// Tap the Claude status → one card per open Claude Code session (any project, terminal or Claude app):
+/// what you asked, and the grey "what's happening" line Claude shows while it works. Tap a card to jump to it.
+final class ClaudePanelWidget: PanelWidget {
+    override var smooth: Bool { true }
+    private var cards: [(NSRect, Int32)] = []
+    private var lastDraw = 0.0
+    private var offset = 0          // "+N more" pages through the rest
+
+    override var clawdMood: Clawd.Mood {
+        let rows = env.claude.rows
+        if rows.contains(where: { $0.kind == .attention }) { return .attention }
+        if rows.contains(where: { $0.kind == .working }) { return .working }
+        if rows.contains(where: { $0.kind == .done }) { return .happy }
+        return .idle
+    }
+
+    override func animate(frame: Int) {
+        env.claude.wantActivityUntil = Clock.t() + 2.5      // read transcripts every second while this is open
+        let t = Clock.t()
+        if Clock.isDemo || t - lastDraw >= 1.0 / 10 { lastDraw = t; needsDisplay = true }
+    }
+
+    /// How many cards fit, and the rows to show (the last card says "+N more" when they don't all fit).
+    static func layout(count: Int, width: CGFloat, start: CGFloat) -> (Int, CGFloat) {
+        let avail = width - start - 6, gap: CGFloat = 6
+        guard count > 0 else { return (0, avail) }
+        let fit = max(1, Int((avail + gap) / (168 + gap)))
+        let n = min(count, fit)
+        return (n, min(440, (avail - gap * CGFloat(n - 1)) / CGFloat(n)))
+    }
+
+    override func defaultTap(at p: NSPoint) {
+        guard let hit = cards.first(where: { $0.0.contains(p) }) else { return }
+        if hit.1 == 0 { offset += max(1, cards.count - 1); needsDisplay = true; return }
+        SystemActions.activateOwner(of: hit.1)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        panel()
+        drawClawd()
+        let t = Clock.t()
+        let now = Clock.isDemo ? Date() : Date()
+        var rows = env.claude.rows
+        if !env.prefs.showIdleSessions { rows = rows.filter { $0.kind != .idle } }
+        if offset >= rows.count { offset = 0 }
+        rows = Array(rows[offset...] + rows[..<offset])
+        let start: CGFloat = 46
+        cards = []
+        guard !rows.isEmpty else {
+            drawText("No Claude Code sessions open", font: Theme.font(11, .semibold), color: Theme.text,
+                     in: NSRect(x: start + 4, y: 2.5, width: bounds.width - start - 10, height: 14))
+            drawText("start one with  claude  in a terminal, or in the Claude app's Code tab", font: Theme.font(8.5, .medium), color: Theme.dim,
+                     in: NSRect(x: start + 4, y: 16, width: bounds.width - start - 10, height: 12))
+            return
+        }
+        let (n, w) = Self.layout(count: rows.count, width: bounds.width, start: start)
+        let spinner = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"]
+        for i in 0..<n {
+            let x = start + CGFloat(i) * (w + 6)
+            let r = NSRect(x: x, y: 1.5, width: w, height: 27)
+            let more = rows.count - n
+            if i == n - 1, more > 0, n > 1 {
+                // last slot: "+N more" (tap shows the next ones)
+                panel(r, color: Theme.panel, radius: 6)
+                drawText("+\(more + 1) more", font: Theme.font(11, .semibold), color: Theme.text, in: NSRect(x: x + 10, y: 3, width: w - 16, height: 14))
+                let names = rows.suffix(more + 1).map(\.project).joined(separator: ", ")
+                drawText(names, font: Theme.font(8.5, .medium), color: Theme.dim, in: NSRect(x: x + 10, y: 16, width: w - 16, height: 12))
+                cards.append((r, 0))
+                continue
+            }
+            let row = rows[i]
+            let color: NSColor
+            var status: String
+            switch row.kind {
+            case .working: color = Theme.accent; status = Fmt.clock(now.timeIntervalSince(row.since))
+            case .attention: color = Theme.amber; status = "needs you"
+            case .done: color = Theme.green; status = "done"
+            case .idle: color = Theme.faint; status = Fmt.ago(now.timeIntervalSince(row.since))
+            }
+            panel(r, color: row.kind == .attention ? Theme.amber.withAlphaComponent(0.16 + 0.08 * CGFloat(sin(t * 5))) : Theme.panel, radius: 6)
+            color.setFill()
+            NSBezierPath(roundedRect: NSRect(x: x + 3, y: 6, width: 2.5, height: 18), xRadius: 1.25, yRadius: 1.25).fill()
+
+            // line 1: project · session title ……… time
+            let tx = x + 10, tw = w - 14
+            let statusFont = Theme.mono(8.5, .semibold)
+            let sw = min(64, (status as NSString).size(withAttributes: [.font: statusFont]).width + 2)
+            drawText(status, font: statusFont, color: row.kind == .idle ? Theme.dim : color, in: NSRect(x: x + w - sw - 5, y: 3.5, width: sw, height: 12), align: .right)
+            let title = NSMutableAttributedString(string: row.project, attributes: [.font: Theme.font(10.5, .bold), .foregroundColor: Theme.cream])
+            let sub = row.name.isEmpty ? row.task : row.name
+            if !sub.isEmpty, sub.lowercased() != row.project.lowercased() {
+                title.append(NSAttributedString(string: "  " + sub, attributes: [.font: Theme.font(9.5, .medium), .foregroundColor: Theme.text]))
+            }
+            drawAttributed(title, in: NSRect(x: tx, y: 2, width: tw - sw - 6, height: 14))
+
+            // line 2: the grey "what's happening" line
+            var line = row.now.isEmpty ? (row.task.isEmpty ? "—" : row.task) : row.now
+            var lineColor = Theme.dim
+            if row.kind == .working {
+                line = spinner[Int(t * 8) % spinner.count] + " " + line
+                lineColor = NSColor(white: 1, alpha: 0.62)
+            } else if row.kind == .idle, !row.now.isEmpty {
+                line = "last: " + line
+            }
+            drawText(line, font: Theme.font(8.5, .medium), color: lineColor, in: NSRect(x: tx, y: 15.5, width: tw, height: 12))
+            cards.append((r, row.pid))
+        }
+    }
+
+    private func drawAttributed(_ s: NSAttributedString, in r: NSRect) {
+        let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
+        let m = NSMutableAttributedString(attributedString: s)
+        m.addAttribute(.paragraphStyle, value: p, range: NSRange(location: 0, length: m.length))
+        m.draw(with: r, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 }

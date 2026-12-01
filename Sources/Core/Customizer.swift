@@ -228,6 +228,16 @@ final class CustomizerModel: ObservableObject {
     @Published var smooth = 20.0 { didSet { changed() } }
     @Published var escButton = "auto" { didSet { changed() } }
     @Published var islandMode = "auto" { didSet { changed() } }
+    @Published var islandWings = "auto" { didSet { changed() } }
+    @Published var islandPeek = true { didSet { changed() } }
+    @Published var islandOpen = "hover" { didSet { changed() } }
+    @Published var claudeTap = "panel" { didSet { changed() } }
+    @Published var showIdleSessions = true { didSet { changed() } }
+    @Published var activityInStatus = true { didSet { changed() } }
+    @Published var panelSeconds = 12.0 { didSet { changed() } }
+    @Published var chimeSound = "Glass" { didSet { changed() } }
+    @Published var usageRing = "auto" { didSet { changed() } }
+    static let sounds = ["Glass", "Hero", "Ping", "Pop", "Purr", "Submarine", "Tink", "Funk", "Bottle", "Blow"]
     @Published var toast: String?
     private var islandExtra: [String: Any] = [:]
     private var loading = false
@@ -267,6 +277,11 @@ final class CustomizerModel: ObservableObject {
         keepAwake = c.keepAwake; chime = c.chime; boot = c.bootAnimation
         smooth = c.fps; escButton = c.escButton
         islandMode = c.island["mode"] as? String ?? "auto"
+        islandWings = c.island["wings"] as? String ?? "auto"
+        islandPeek = (c.island["peek"] as? Bool) ?? true
+        islandOpen = c.island["open"] as? String ?? "hover"
+        claudeTap = c.prefs.claudeTap; showIdleSessions = c.prefs.showIdleSessions; activityInStatus = c.prefs.activityInStatus
+        panelSeconds = c.prefs.panelSeconds; chimeSound = c.prefs.chimeSound; usageRing = c.prefs.usageRing
         islandExtra = c.island
         var ps = c.pages.map { EditablePage(name: $0.name, items: $0.items.map(EditableWidget.init)) }
         let rows = (c.island["rows"] as? [[Any]]) ?? IslandController.defaultRows
@@ -403,8 +418,15 @@ final class CustomizerModel: ObservableObject {
         var root: [String: Any] = ["accent": accent, "escButton": escButton, "fps": Int(smooth),
                                    "keepAwake": keepAwake, "chime": chime, "bootAnimation": boot]
         root["pages"] = pages.filter { !$0.isIslandRow }.map { ["name": $0.name, "items": $0.items.map(\.json)] as [String: Any] }
+        var prefs = Prefs()
+        prefs.claudeTap = claudeTap; prefs.showIdleSessions = showIdleSessions; prefs.activityInStatus = activityInStatus
+        prefs.panelSeconds = panelSeconds; prefs.chimeSound = chimeSound; prefs.usageRing = usageRing
+        prefs.write(into: &root)
         var island = islandExtra
         island["mode"] = islandMode
+        island["wings"] = islandWings
+        island["peek"] = islandPeek
+        island["open"] = islandOpen
         island["rows"] = pages.filter(\.isIslandRow).map { $0.items.map(\.json) }
         root["island"] = island
         guard let data = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) else { return }
@@ -692,7 +714,36 @@ struct CustomizerView: View {
                 Divider().padding(.leading, 52)
                 settingRow("sun.max.fill", "Keep Touch Bar on", "Stops it dimming while you use your Mac") { Toggle("", isOn: $model.keepAwake).labelsHidden() }
                 Divider().padding(.leading, 52)
-                settingRow("bell.fill", "Sound when Claude finishes", "A soft chime when a reply is ready") { Toggle("", isOn: $model.chime).labelsHidden() }
+                settingRow("bell.fill", "Sound when Claude finishes", "A soft chime when a reply is ready") {
+                    HStack(spacing: 8) {
+                        if model.chime {
+                            Picker("", selection: $model.chimeSound) { ForEach(CustomizerModel.sounds, id: \.self) { Text($0).tag($0) } }
+                                .labelsHidden().frame(width: 110)
+                                .onChange(of: model.chimeSound) { v in NSSound(named: v)?.play() }
+                        }
+                        Toggle("", isOn: $model.chime).labelsHidden()
+                    }
+                }
+                Divider().padding(.leading, 52)
+                settingRow("rectangle.stack.fill", "Tapping the Claude status", "Show every session at once, or jump straight to the one that needs you") {
+                    Picker("", selection: $model.claudeTap) { Text("Show all sessions").tag("panel"); Text("Jump to session").tag("jump") }
+                        .labelsHidden().frame(width: 170)
+                }
+                Divider().padding(.leading, 52)
+                settingRow("text.alignleft", "Show what Claude is doing", "\"Editing Widget.swift\" next to the timer while it works") { Toggle("", isOn: $model.activityInStatus).labelsHidden() }
+                Divider().padding(.leading, 52)
+                settingRow("moon.zzz.fill", "List idle sessions too", "In the all-sessions view, not just the ones working or waiting") { Toggle("", isOn: $model.showIdleSessions).labelsHidden() }
+                Divider().padding(.leading, 52)
+                settingRow("gauge.with.dots.needle.50percent", "Usage ring shows", "The plan limit on the Claude usage widget") {
+                    Picker("", selection: $model.usageRing) { Text("Automatic").tag("auto"); Text("5-hour").tag("5h"); Text("Weekly").tag("week") }
+                        .labelsHidden().frame(width: 120)
+                }
+                Divider().padding(.leading, 52)
+                settingRow("timer", "Expanded views close after", "Usage, sessions, DJ deck, clock… with no touch") {
+                    Picker("", selection: $model.panelSeconds) {
+                        Text("5 seconds").tag(5.0); Text("12 seconds").tag(12.0); Text("30 seconds").tag(30.0); Text("1 minute").tag(60.0)
+                    }.labelsHidden().frame(width: 120)
+                }
                 Divider().padding(.leading, 52)
                 settingRow("paintpalette.fill", "Color", "Used for highlights") {
                     HStack(spacing: 8) {
@@ -713,8 +764,13 @@ struct CustomizerView: View {
                         Text("Automatic").tag("auto"); Text("Always").tag("always"); Text("Never").tag("never")
                     }
                     Picker("Notch island", selection: $model.islandMode) {
-                        Text("Automatic (Macs without a Touch Bar)").tag("auto"); Text("Always on").tag("on"); Text("Off").tag("off")
+                        Text("Automatic (no Touch Bar, or lid closed)").tag("auto"); Text("Always on").tag("on"); Text("Off").tag("off")
                     }
+                    Picker("Notch opens on", selection: $model.islandOpen) { Text("Hover").tag("hover"); Text("Click").tag("click") }
+                    Picker("Status beside the notch", selection: $model.islandWings) {
+                        Text("While Claude works or music plays").tag("auto"); Text("Always").tag("always"); Text("Never").tag("never")
+                    }
+                    Toggle("Drop down when Claude finishes, needs you, or the song changes", isOn: $model.islandPeek)
                     HStack {
                         Text("Animation")
                         Text("Battery saver").font(.caption).foregroundColor(.secondary)

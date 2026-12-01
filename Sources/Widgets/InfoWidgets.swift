@@ -45,7 +45,8 @@ final class CPUWidget: GaugeWidget {
     /// Shows the busiest process under the percentage (refreshed every 5 s).
     override func update() {
         super.update()
-        guard config.bool("topProcess") != false, Clock.t() - lastCheck > 5 else { return }
+        // the busiest process is only shown when the CPU is busy, so only ask ps then
+        guard config.bool("topProcess") != false, Clock.t() - lastCheck > 5, Clock.isDemo || env.system.cpu > 0.2 else { return }
         lastCheck = Clock.t()
         if Clock.isDemo { topProcess = "Xcode"; return }
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -86,10 +87,11 @@ final class NetworkWidget: Widget {
 
     /// Tap toggles between speeds and your local IP; hold copies the IP.
     override func defaultTap(at p: NSPoint) { showIP.toggle(); needsDisplay = true }
-    override func defaultHold() {
-        guard let ip = Self.localIP else { return }
+    override func defaultHold() -> Bool {
+        guard let ip = Self.localIP else { return false }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(ip, forType: .string)
+        return true
     }
 
     static var localIP: String? {
@@ -114,7 +116,9 @@ final class NetworkWidget: Widget {
     override func draw(_ dirtyRect: NSRect) {
         panel()
         if showIP {
-            twoLine(Self.localIP ?? "offline", "LOCAL IP · HOLD TO COPY")
+            let ip = Self.localIP ?? "offline"
+            drawText(ip, font: Theme.mono(ip.count > 12 ? 9.5 : 11.5, .semibold), color: Theme.text, in: NSRect(x: 7, y: 2.5, width: bounds.width - 11, height: 16))
+            drawText("HOLD TO COPY IP", font: Theme.font(8, .medium), color: Theme.dim, in: NSRect(x: 7, y: 16.5, width: bounds.width - 11, height: 12))
             return
         }
         let n = env.network
@@ -134,7 +138,10 @@ final class DiskWidget: GaugeWidget {
     }
     override var label: String { "FREE" }
     override var value: Double { cached.1 > 0 ? 1 - Double(cached.0) / Double(cached.1) : 0 }
-    override var text: String { Fmt.bytes(cached.0).replacingOccurrences(of: " ", with: "") }
+    override var text: String {   // "212GB" / "1.4TB": whole GB fit the gauge's narrow text slot
+        let gb = Double(cached.0) / 1e9
+        return gb >= 1000 ? String(format: "%.1fTB", gb / 1000) : (gb >= 10 ? "\(Int(gb))GB" : String(format: "%.1fGB", gb))
+    }
     override func defaultTap(at p: NSPoint) { if env.app?.expand("system") != true { SystemActions.openApp("/System/Applications/Utilities/Disk Utility.app") } }
 }
 
@@ -222,7 +229,7 @@ final class ClockWidget: Widget {
     private var seconds = false
     override func defaultTap(at p: NSPoint) { if env.app?.expand("time") != true { SystemActions.openApp("/System/Applications/Calendar.app") } }
     /// Hold to show seconds.
-    override func defaultHold() { seconds.toggle(); needsDisplay = true }
+    override func defaultHold() -> Bool { seconds.toggle(); needsDisplay = true; return true }
     override func draw(_ dirtyRect: NSRect) {
         panel()
         let now = Clock.date()
@@ -306,7 +313,7 @@ final class FocusTimer {
             endAt = Date().addingTimeInterval(left)
             let w = DispatchWorkItem { [weak self] in self?.finish() }
             work = w
-            DispatchQueue.main.asyncAfter(deadline: .now() + left, execute: w)
+            DispatchQueue.main.asyncAfter(wallDeadline: .now() + left, execute: w)   // wall clock: still on time after sleep
         }
     }
 
@@ -333,7 +340,7 @@ final class PomodoroWidget: Widget {
     }
     override func animate(frame: Int) { if frame % 10 == 0 { needsDisplay = true } }
     override func defaultTap(at p: NSPoint) { timer.toggle(); needsDisplay = true }
-    override func defaultHold() { timer.reset(); needsDisplay = true }
+    override func defaultHold() -> Bool { timer.reset(); needsDisplay = true; return true }
     override func draw(_ dirtyRect: NSRect) {
         if Clock.isDemo, let f = Demo.pomodoro, f >= 1 {
             panel(color: Theme.green.withAlphaComponent(0.35))
@@ -372,7 +379,7 @@ final class StopwatchWidget: Widget {
         if let s = Self.start { Self.accumulated += Date().timeIntervalSince(s); Self.start = nil } else { Self.start = Date() }
         needsDisplay = true
     }
-    override func defaultHold() { Self.start = nil; Self.accumulated = 0; needsDisplay = true }
+    override func defaultHold() -> Bool { Self.start = nil; Self.accumulated = 0; needsDisplay = true; return true }
     override func draw(_ dirtyRect: NSRect) {
         panel()
         let e = elapsed
@@ -402,7 +409,12 @@ final class CalendarWidget: Widget {
         next = store.events(matching: pred).filter { !$0.isAllDay && $0.endDate > now }.sorted { $0.startDate < $1.startDate }.first
     }
 
-    override func update() { if Clock.t() - lastFetch > 60 { fetch() }; needsDisplay = true }
+    override func update() {
+        // access granted later in System Settings: notice it without a restart (3 = full access)
+        if !granted, !Clock.isDemo, EKEventStore.authorizationStatus(for: .event).rawValue == 3 { granted = true; lastFetch = -100 }
+        if Clock.t() - lastFetch > 60 { fetch() }
+        needsDisplay = true
+    }
     override func defaultTap(at p: NSPoint) {
         // Open the event itself (Calendar's own ical:// link), not just the Calendar app.
         if let e = next, let id = e.calendarItemIdentifier.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
@@ -460,8 +472,16 @@ final class ScriptWidget: Widget {
             p.standardOutput = pipe
             p.standardError = FileHandle.nullDevice
             try? p.run()
-            // never let a stuck command freeze the widget
-            let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+            // never let a stuck command freeze the widget: kill its children too (a pipeline keeps the pipe open),
+            // and if output still never arrives, let the widget run again anyway
+            let pid = p.processIdentifier
+            let killer = DispatchWorkItem {
+                guard p.isRunning else { return }
+                let k = Process(); k.executableURL = URL(fileURLWithPath: "/usr/bin/pkill"); k.arguments = ["-KILL", "-P", "\(pid)"]
+                try? k.run(); k.waitUntilExit()
+                p.terminate()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if self?.running == true { self?.running = false; self?.output = "timed out" } }
+            }
             // previews (Customize window) run inline, so give them a much shorter leash
             let limit = Clock.isDemo ? 1.5 : (self?.config.number("timeout") ?? 10)
             DispatchQueue.global().asyncAfter(deadline: .now() + limit, execute: killer)

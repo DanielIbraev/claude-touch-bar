@@ -48,7 +48,7 @@ final class NowPlayingWidget: Widget {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.update() }
     }
-    override func defaultHold() { env.media.playPause() }
+    override func defaultHold() -> Bool { env.media.playPause(); return true }
     override func swiped(_ dx: CGFloat) {
         if dx < 0 { env.media.next(); swipeFlash = ("forward.fill", Clock.t()) }
         else { env.media.previous(); swipeFlash = ("backward.fill", Clock.t()) }

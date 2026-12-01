@@ -93,8 +93,8 @@ class Widget: NSView {
         longPressFired = false
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.pressed else { return }
-            self.longPressFired = true
-            self.longPressed()
+            // only a hold that does something cancels the tap (so holding Esc or an F-key still presses it)
+            self.longPressFired = self.longPressed()
         }
         longPressWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.55, execute: work)
@@ -133,10 +133,12 @@ class Widget: NSView {
     }
     func defaultTap(at p: NSPoint) {}
     func swiped(_ dx: CGFloat) {}
-    func longPressed() {
-        if let a = config.string("hold") { Actions.perform(a, env: env) } else { defaultHold() }
+    /// Returns true if the hold did something (then releasing isn't also a tap).
+    @discardableResult func longPressed() -> Bool {
+        if let a = config.string("hold") { Actions.perform(a, env: env); return true }
+        return defaultHold()
     }
-    func defaultHold() {}
+    func defaultHold() -> Bool { false }
 
     // MARK: Drawing helpers
 
@@ -171,13 +173,13 @@ class Widget: NSView {
 enum Registry {
     static let all: [(name: String, type: Widget.Type, summary: String)] = [
         // Claude
-        ("claude", ClaudeWidget.self, "Pixel Clawd + live status of your Claude Code sessions (working timer, done, needs-you). Tap → jump to session"),
+        ("claude", ClaudeWidget.self, "Pixel Clawd + live status of your Claude Code sessions (timer + what Claude is doing). Tap → every session at once, hold → jump to the one that needs you"),
         ("claude-avatar", ClawdWidget.self, "Just the animated pixel Clawd, reacting to what Claude is doing"),
         ("claude-usage", ClaudeUsageWidget.self, "Tokens + prompts with sparkline and plan-limit ring. Tap for the full usage view, swipe for today / 5h / 7 days"),
         ("claude-limits", ClaudeLimitsWidget.self, "Your real 5-hour and weekly plan limits as bars, with reset countdown. Tap for the full usage view"),
-        ("claude-sessions", ClaudeSessionsWidget.self, "One dot per open session: orange = working, green = just finished, amber = needs you. Tap → jump to the one that needs you"),
+        ("claude-sessions", ClaudeSessionsWidget.self, "One dot per open session: orange = working, green = just finished, amber = needs you. Tap → every session at once, hold → jump to the one that needs you"),
         ("claude-app", ClaudeAppWidget.self, "Ask Claude: opens the Claude app (or claude.ai). Hold for a new chat in your browser"),
-        ("claude-new", ClaudeNewWidget.self, "Start a new Claude Code session in Terminal (option: dir, app)"),
+        ("claude-new", ClaudeNewWidget.self, "Start a new Claude Code session (options: dir, app = Terminal or iTerm, command)"),
         // Media
         ("now-playing", NowPlayingWidget.self, "Spinning vinyl with album art, scrolling title, progress. Tap for the DJ board, tap the record to jump to what's playing (the exact browser tab), hold to play/pause, swipe to skip"),
         ("media-controls", MediaControlsWidget.self, "Previous / play-pause / next buttons"),
@@ -229,7 +231,7 @@ enum Registry {
     /// Full-width views that open when you tap a widget (not shown in the gallery).
     static let panels: [(name: String, type: Widget.Type)] = [
         ("usage-panel", UsagePanelWidget.self), ("time-panel", TimePanelWidget.self),
-        ("dj-board", DJBoardWidget.self), ("system-panel", SystemPanelWidget.self),
+        ("dj-board", DJBoardWidget.self), ("system-panel", SystemPanelWidget.self), ("claude-panel", ClaudePanelWidget.self),
     ]
 
     static func make(_ c: WidgetConfig, env: Env) -> Widget? {

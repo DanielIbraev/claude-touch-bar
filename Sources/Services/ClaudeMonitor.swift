@@ -81,6 +81,7 @@ final class ClaudeMonitor {
         pollSessions()
         pollEvents()
         pollLimits()
+        pollActivity()
         let today = Calendar.current.startOfDay(for: Date())
         if today != doneDay { doneDay = today; doneToday = 0 }
     }
@@ -160,6 +161,157 @@ final class ClaudeMonitor {
         // Forget attention flags that are very old (missed the "cleared" event).
         attention = attention.filter { Date().timeIntervalSince($0.value.at) < 30 * 60 }
         initialized = true
+    }
+
+    // MARK: What each session is doing (read from the tail of its transcript)
+
+    /// The task (your last prompt) and the live "what's happening" line Claude shows in grey while it works.
+    struct Activity {
+        var task = ""
+        var now = ""
+        var at = Date.distantPast
+        var thinking = false
+    }
+    private(set) var activity: [String: Activity] = [:]          // by sessionId
+    private var transcriptFor: [String: String] = [:]
+    private var transcriptSize: [String: UInt64] = [:]
+    private var lastActivityPoll = 0.0
+    /// Show "Editing Foo.swift" after the timer in the Claude status (Customize… → Claude).
+    var showActivity = true
+    /// Panels set this while they're on screen; then every second, otherwise every 4 s (busy sessions only).
+    var wantActivityUntil = 0.0
+
+    private func transcriptPath(_ s: ClaudeSession) -> String? {
+        if let p = transcriptFor[s.sessionId] { return p }
+        guard !s.sessionId.isEmpty else { return nil }
+        let projects = home + "/.claude/projects/"
+        let slug = String(s.cwd.map { $0.isLetter || $0.isNumber ? $0 : "-" })
+        var p = projects + slug + "/" + s.sessionId + ".jsonl"
+        if !FileManager.default.fileExists(atPath: p) {
+            // Folder names are mangled differently in some versions: look for the session file itself.
+            let dirs = (try? FileManager.default.contentsOfDirectory(atPath: projects)) ?? []
+            guard let d = dirs.first(where: { FileManager.default.fileExists(atPath: projects + $0 + "/" + s.sessionId + ".jsonl") }) else { return nil }
+            p = projects + d + "/" + s.sessionId + ".jsonl"
+        }
+        transcriptFor[s.sessionId] = p
+        return p
+    }
+
+    private func pollActivity() {
+        let t = Clock.t()
+        let wanted = t < wantActivityUntil
+        guard t - lastActivityPoll >= (wanted ? 0.9 : 3.9) else { return }
+        lastActivityPoll = t
+        for s in sessions.values where wanted || isActive(s.status) || activity[s.sessionId] == nil {
+            guard let path = transcriptPath(s),
+                  let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber else { continue }
+            let sz = size.uint64Value
+            if transcriptSize[s.sessionId] == sz { continue }
+            transcriptSize[s.sessionId] = sz
+            if let a = Self.readActivity(path: path, size: sz, previous: activity[s.sessionId]) { activity[s.sessionId] = a }
+        }
+        let live = Set(sessions.values.map(\.sessionId))
+        activity = activity.filter { live.contains($0.key) }
+        transcriptSize = transcriptSize.filter { live.contains($0.key) }
+    }
+
+    /// Reads the last 96 KB (more if needed, up to 1 MB) and finds your last prompt and Claude's latest step.
+    static func readActivity(path: String, size: UInt64, previous: Activity?) -> Activity? {
+        guard let h = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? h.close() }
+        var a = previous ?? Activity()
+        var gotNow = false, gotTask = false
+        var span: UInt64 = 96 * 1024
+        while true {
+            let start = size > span ? size - span : 0
+            try? h.seek(toOffset: start)
+            guard let data = try? h.read(upToCount: Int(size - start)) else { return nil }
+            var lines = data.split(separator: 0x0A, omittingEmptySubsequences: true)
+            if start > 0, !lines.isEmpty { lines.removeFirst() }      // partial line
+            for line in lines.reversed() where line.count < 400_000 {
+                if gotNow && gotTask { break }
+                let isAssistant = !gotNow && line.range(of: Data("\"type\":\"assistant\"".utf8)) != nil
+                let isUser = !gotNow && line.range(of: Data("\"type\":\"user\"".utf8)) != nil
+                let isPrompt = !gotTask && line.range(of: Data("\"type\":\"last-prompt\"".utf8)) != nil
+                guard isAssistant || isUser || isPrompt,
+                      let j = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
+                let type = j["type"] as? String
+                if type == "last-prompt", !gotTask, let p = j["lastPrompt"] as? String {
+                    a.task = oneLine(p, max: 140); gotTask = true
+                } else if type == "user", !gotNow, (j["isSidechain"] as? Bool) != true, j["isMeta"] as? Bool != true {
+                    // newest is your message or a tool's result: Claude is thinking about it (like its "✻ Thinking…")
+                    gotNow = true
+                    a.now = "Thinking…"; a.thinking = true
+                    if let ts = j["timestamp"] as? String { a.at = ISO8601DateFormatter.withFractions.date(from: ts) ?? Date() }
+                } else if type == "assistant", !gotNow, (j["isSidechain"] as? Bool) != true,
+                          let m = j["message"] as? [String: Any], let content = m["content"] as? [[String: Any]], let b = content.last {
+                    gotNow = true
+                    a.thinking = false
+                    switch b["type"] as? String {
+                    case "tool_use": a.now = describe(tool: b["name"] as? String ?? "", input: b["input"] as? [String: Any] ?? [:])
+                    case "thinking", "redacted_thinking": a.now = "Thinking…"; a.thinking = true
+                    case "text": a.now = oneLine(b["text"] as? String ?? "", max: 160)
+                    default: gotNow = false
+                    }
+                    if let ts = j["timestamp"] as? String { a.at = ISO8601DateFormatter.withFractions.date(from: ts) ?? Date() }
+                }
+            }
+            if (gotNow && gotTask) || start == 0 || span >= 1024 * 1024 { break }
+            span *= 4
+        }
+        return a
+    }
+
+    static func oneLine(_ s: String, max: Int) -> String {
+        var t = s.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\t", with: " ")
+        t = t.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+        while t.contains("  ") { t = t.replacingOccurrences(of: "  ", with: " ") }
+        t = t.trimmingCharacters(in: .whitespaces)
+        return t.count > max ? String(t.prefix(max - 1)) + "…" : t
+    }
+
+    /// The grey status line, like Claude's own: "Editing Widget.swift", "Running: build the app".
+    static func describe(tool: String, input: [String: Any]) -> String {
+        func str(_ k: String) -> String { input[k] as? String ?? "" }
+        func file(_ k: String) -> String { (str(k) as NSString).lastPathComponent }
+        switch tool {
+        case "Bash":
+            let d = str("description")
+            if !d.isEmpty { return oneLine(d, max: 80) }
+            // no description: skip "cd somewhere &&" and show the command that matters, with ~ for your home folder
+            let parts = str("command").components(separatedBy: CharacterSet(charactersIn: ";&|\n"))
+                .map { part -> String in
+                    // drop leading VAR=value assignments ("D=/tmp/x; ls $D" → "ls $D")
+                    var words = part.trimmingCharacters(in: .whitespaces).split(separator: " ", omittingEmptySubsequences: true)
+                    while let w = words.first, let eq = w.firstIndex(of: "="), w[..<eq].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }), !w[..<eq].isEmpty { words.removeFirst() }
+                    return words.joined(separator: " ")
+                }
+                .filter { !$0.isEmpty && !$0.hasPrefix("cd ") && $0 != "cd" }
+            let cmd = (parts.first ?? str("command")).replacingOccurrences(of: NSHomeDirectory(), with: "~")
+            return "Running " + oneLine(cmd, max: 60)
+        case "Read": return "Reading " + file("file_path")
+        case "Edit", "MultiEdit": return "Editing " + file("file_path")
+        case "Write": return "Writing " + file("file_path")
+        case "NotebookEdit": return "Editing " + file("notebook_path")
+        case "Grep": return "Searching for " + oneLine(str("pattern"), max: 40)
+        case "Glob": return "Finding files " + oneLine(str("pattern"), max: 40)
+        case "WebSearch": return "Searching the web: " + oneLine(str("query"), max: 50)
+        case "WebFetch": return "Reading " + (URL(string: str("url"))?.host ?? "a web page")
+        case "Agent", "Task": return "Agent: " + oneLine(str("description"), max: 60)
+        case "TodoWrite": return "Updating the to-do list"
+        case "AskUserQuestion": return "Asking you a question"
+        case "ExitPlanMode": return "Showing you the plan"
+        case "Skill": return "Using the " + str("skill") + " skill"
+        default:
+            if tool.hasPrefix("mcp__") {
+                let parts = tool.components(separatedBy: "__")
+                let name = (parts.last ?? tool).replacingOccurrences(of: "_", with: " ")
+                if name == "update plan" { return "Updating the plan" }
+                if name == "wrap up" { return "Wrapping up" }
+                return "Using " + name
+            }
+            return "Using " + tool
+        }
     }
 
     // MARK: Hook events (~/.claudebar/events.jsonl, written by hook.sh)
@@ -264,6 +416,54 @@ final class ClaudeMonitor {
         }
     }
 
+    /// One card in the Claude panel.
+    struct Row {
+        let pid: Int32
+        let project: String       // folder name
+        let name: String          // session title
+        let kind: Kind
+        let task: String          // your last prompt
+        let now: String           // what Claude is doing right now (or its last reply)
+        let since: Date           // working since / idle since
+        let entrypoint: String
+    }
+
+    /// Every open session, the ones that need you first, then working, just finished, idle.
+    var rows: [Row] {
+        if Clock.isDemo { return Self.demoRows(Clock.t()) }
+        let now = Date()
+        func rank(_ k: Kind) -> Int { switch k { case .attention: return 0; case .working: return 1; case .done: return 2; case .idle: return 3 } }
+        return sessions.values.map { s -> Row in
+            var k: Kind = .idle
+            if attention[s.sessionId] != nil { k = .attention }
+            else if isActive(s.status) { k = .working }
+            else if let d = lastDone, d.pid == s.pid, now.timeIntervalSince(d.at) < 120 { k = .done }
+            let a = activity[s.sessionId]
+            var line = a?.now ?? ""
+            if k != .working, a?.thinking == true { line = "" }    // stopped mid-thought: show what you asked instead
+            if k == .attention, let m = attention[s.sessionId]?.message { line = m }
+            let since = k == .working ? (activeSince[s.pid] ?? s.statusUpdatedAt) : s.statusUpdatedAt
+            let project = (s.cwd as NSString).lastPathComponent
+            return Row(pid: s.pid, project: project.isEmpty ? "Claude" : project, name: s.name, kind: k,
+                       task: a?.task ?? "", now: line, since: since, entrypoint: s.entrypoint)
+        }.sorted { rank($0.kind) != rank($1.kind) ? rank($0.kind) < rank($1.kind) : $0.since > $1.since }
+    }
+
+    static func demoRows(_ t: Double) -> [Row] {
+        let now = Date()
+        return [
+            Row(pid: 1, project: "webapp", name: "Refactor auth flow", kind: .working, task: "move login to the new session API and keep tests green",
+                now: ["Reading auth/session.ts", "Editing auth/login.ts", "Running the test suite", "Thinking…"][Int(t / 2.2) % 4],
+                since: now.addingTimeInterval(-83 - t), entrypoint: "cli"),
+            Row(pid: 2, project: "deploy-tools", name: "Deploy script", kind: .attention, task: "ship v2 to staging",
+                now: "Claude needs your permission to use Bash", since: now.addingTimeInterval(-40), entrypoint: "cli"),
+            Row(pid: 3, project: "docs", name: "Write the README", kind: .working, task: "update the install section",
+                now: "Writing README.md", since: now.addingTimeInterval(-25 - t), entrypoint: "claude-desktop"),
+            Row(pid: 4, project: "ml-notebook", name: "Clean the dataset", kind: .idle, task: "drop rows with missing labels",
+                now: "Done: removed 312 rows and saved clean.csv.", since: now.addingTimeInterval(-900), entrypoint: "cli"),
+        ]
+    }
+
     var focusSession: ClaudeSession? {
         let s = summary(now: Date())
         return s.focusPid.flatMap { sessions[$0] }
@@ -296,8 +496,10 @@ final class ClaudeMonitor {
 
         if let top = active.first {
             let elapsed = now.timeIntervalSince(activeSince[top.pid] ?? top.statusUpdatedAt)
-            var sub = "working · \(Fmt.clock(elapsed))"
-            if active.count > 1 { sub += " · +\(active.count - 1) more" }
+            var sub = (active.count > 1 ? "\(active.count) working · " : "working · ") + Fmt.clock(elapsed)
+            if showActivity, let a = activity[top.sessionId], !a.now.isEmpty, a.at > (activeSince[top.pid] ?? .distantPast).addingTimeInterval(-5) {
+                sub += " · " + a.now
+            }
             return Summary(kind: .working, title: top.displayName, subtitle: sub,
                            focusPid: top.pid, workingCount: active.count)
         }
@@ -314,4 +516,10 @@ final class ClaudeMonitor {
                        focusPid: live.max(by: { $0.statusUpdatedAt < $1.statusUpdatedAt })?.pid,
                        sleepy: sleepy)
     }
+}
+
+extension ISO8601DateFormatter {
+    static let withFractions: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
+    }()
 }

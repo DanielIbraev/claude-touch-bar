@@ -103,32 +103,44 @@ final class NetworkMonitor {
     private(set) var down: Double = 0
     private(set) var up: Double = 0
     private(set) var downHistory = [Double](repeating: 0, count: 30)
-    private var prev: (UInt64, UInt64, Double)?
+    private var prevCounters: [String: (UInt32, UInt32)] = [:]
+    private var prevTime = 0.0
 
+    /// Only physical links (Wi-Fi/Ethernet "en", cellular "pdp_ip"): a VPN tunnel (utun) carries the same bytes again.
+    /// Counters are 32-bit per interface, so deltas are taken per interface and survive wrap-around.
     func sample() {
         var ifap: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifap) == 0, let first = ifap else { return }
         defer { freeifaddrs(ifap) }
-        var inB: UInt64 = 0, outB: UInt64 = 0
+        var inB: Double = 0, outB: Double = 0
+        var counters: [String: (UInt32, UInt32)] = [:]
         var p: UnsafeMutablePointer<ifaddrs>? = first
         while let cur = p {
             let f = cur.pointee
-            if let addr = f.ifa_addr, addr.pointee.sa_family == UInt8(AF_LINK),
+            let name = String(cString: f.ifa_name)
+            if let addr = f.ifa_addr, addr.pointee.sa_family == UInt8(AF_LINK), name.hasPrefix("en") || name.hasPrefix("pdp_ip"),
                (f.ifa_flags & UInt32(IFF_LOOPBACK)) == 0, let data = f.ifa_data {
                 let d = data.assumingMemoryBound(to: if_data.self).pointee
-                inB += UInt64(d.ifi_ibytes)
-                outB += UInt64(d.ifi_obytes)
+                counters[name] = (d.ifi_ibytes, d.ifi_obytes)
+                if let (pi, po) = prevCounters[name] {
+                    func delta(_ c: UInt32, _ p: UInt32) -> Double {
+                        if c >= p { return Double(c - p) }
+                        return p > 3_000_000_000 ? Double(c) + Double(UInt32.max - p) + 1 : 0   // wrapped vs. reset
+                    }
+                    inB += delta(d.ifi_ibytes, pi); outB += delta(d.ifi_obytes, po)
+                }
             }
             p = f.ifa_next
         }
         let now = Date().timeIntervalSince1970
-        if let (pi, po, pt) = prev, now > pt {
-            down = Double(inB >= pi ? inB - pi : 0) / (now - pt)
-            up = Double(outB >= po ? outB - po : 0) / (now - pt)
+        if prevTime > 0, now > prevTime {
+            down = inB / (now - prevTime)
+            up = outB / (now - prevTime)
             downHistory.removeFirst()
             downHistory.append(down)
         }
-        prev = (inB, outB, now)
+        prevCounters = counters
+        prevTime = now
     }
 
     func demo(_ t: Double) {

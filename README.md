@@ -79,7 +79,7 @@ It works like editing widgets on an iPhone:
 1. **Your bar is at the top.** Drag widgets to move them, click **−** to remove one, or click a widget for its few options (size, city, timer length…).
 2. **Starter looks:** one click for a ready-made layout: *Claude Focus*, *Music Lover*, *Minimal* or *Everything*.
 3. **Add widgets:** browse the gallery (Claude, Music, Controls, Info, Shortcuts) and click **+**.
-4. **Settings:** startup animation, keep the Touch Bar on, a chime when Claude finishes, and your favorite color.
+4. **Settings:** startup animation, keep the Touch Bar on, a chime when Claude finishes (pick the sound), your favorite color, what tapping the Claude status does, whether it shows what Claude is doing, which limit the usage ring shows, and how long expanded views stay open. Under **Advanced**: when the notch island appears, whether it opens on hover or click, and when it shows its status.
 
 Everything updates on your Touch Bar instantly. There's no Save button, and **Undo** is always there.
 
@@ -96,6 +96,7 @@ Widgets open into a full-width view, the way brightness does on the normal Touch
 
 | Tap… | You get |
 |---|---|
+| **✳︎ Claude status** (or the Sessions dots) | ![Claude panel](docs/img/panel-claude.png) Every open Claude Code session at once, from any project, terminal or the Claude app: what you asked, and the grey line Claude shows while it works (*Reading auth.ts*, *Running the tests*, *Thinking…*), with a timer. Needs-you sessions come first. Tap a card to jump to that session; hold the status to jump straight to the one that needs you. |
 | **🎵 Now playing** (or hold 🔊 Volume) | ![DJ board](docs/img/panel-dj.png) A DJ deck: the record spins with what's playing, play/skip, stereo meters, a master fader for your volume, mute, and which speakers or headphones you're using (tap to switch). |
 | **🕐 Clock, date or battery** | ![time panel](docs/img/panel-time.png) A big clock with live seconds, the full date, how far through the year you are, and battery health, cycle count, charger watts and temperature. |
 | **📊 Plan limits or usage** | ![usage panel](docs/img/panel-usage.png) Your 5-hour and weekly limits with exact reset times, where the number comes from, and today's tokens hour by hour. Tap it to recount everything from scratch. |
@@ -115,7 +116,10 @@ On newer MacBooks with a notch, ClaudeBar lives around the notch, like the iPhon
 
 - **Resting:** Clawd and a small status sit either side of the notch.
 - **Pops down** for a few seconds when Claude finishes, needs you, or a new song starts.
-- **Hover** the notch to open your widgets. Click anything.
+- **Hover** the notch to open your widgets (or set it to open on click). Click anything.
+- **Expanded views drop down from the notch too:** click the Claude status for every session at once, the usage ring for your limits, Now playing for the DJ deck.
+
+It turns on by itself whenever there's no Touch Bar to look at: Macs without one, and Touch Bar Macs with the lid closed on an external monitor (it goes away again when you open the lid). **No notch?** ClaudeBar draws a slim one of its own at the top of the screen and grows out of that.
 
 You pick the widgets in the same Customize window (the **Notch** tab).
 
@@ -187,7 +191,7 @@ No. It's an independent fan project, not affiliated with or endorsed by Anthropi
 <summary><b>For developers</b>: settings file, automation, writing widgets, building</summary>
 
 ### Settings file
-Everything Customize does is saved in `~/.claudebar/config.json` (menu → Customize → Advanced → *Open settings file*). Every widget accepts `width`, `priority`, `tap` and `hold`. Actions:
+Everything Customize does is saved in `~/.claudebar/config.json` (menu → Customize → Advanced → *Open settings file*). Every widget accepts `width` and `priority`, and almost all accept `tap` and `hold` (sliders and the media buttons keep their own gestures). Actions:
 - `open:Safari`
 - `url:https://…`
 - `shell:say hi`
@@ -197,7 +201,9 @@ Everything Customize does is saved in `~/.claudebar/config.json` (menu → Custo
 ```jsonc
 {
   "accent": "#D97757", "keepAwake": true, "bootAnimation": true, "fps": 20,
-  "island": { "mode": "auto" },             // auto | on | off
+  "island": { "mode": "auto", "open": "hover", "wings": "auto", "peek": true },  // mode: auto | on | off
+  "claudeTap": "panel",       // tap the Claude status: "panel" (every session) | "jump"
+  "chimeSound": "Glass", "panelSeconds": 12, "showIdleSessions": true, "activityInStatus": true, "usageRing": "auto",
   "pages": [{ "name": "main", "items": [
     "page:tools", { "type": "claude", "width": 286 }, { "type": "now-playing", "width": 170 },
     { "type": "script", "command": "git -C ~/code/app branch --show-current", "symbol": "arrow.triangle.branch" },
@@ -210,7 +216,7 @@ Everything Customize does is saved in `~/.claudebar/config.json` (menu → Custo
 ```bash
 open claudebar://customize     # open the editor
 open claudebar://page/system   # switch page
-open claudebar://panel/dj      # open an expanded view: dj · time · usage · system · brightness · volume
+open claudebar://panel/claude  # open an expanded view: claude · dj · time · usage · system · brightness · volume
 open claudebar://brightness/60 # set brightness / volume (0–100)
 open claudebar://intro         # replay the startup animation
 ```
@@ -219,6 +225,7 @@ open claudebar://intro         # replay the startup animation
 | Feature | Source |
 |---|---|
 | Claude status | `~/.claude/sessions/*.json`, plus a tiny hook for "needs your OK" |
+| What each session is doing | The last few KB of that session's own transcript (your last prompt and Claude's latest step), read only while it's working or the panel is open |
 | Plan limits | The Claude app's own local storage (5-hour % and reset times, read-only) and Claude Code's statusline data; otherwise the 5-hour window worked out from your local transcripts |
 | Usage | Your local transcripts |
 | Now playing | The system Now Playing feed, read by a small helper inside Apple's `/usr/bin/perl` (needed on macOS 15.4+) |
