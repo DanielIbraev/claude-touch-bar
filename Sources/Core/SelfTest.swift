@@ -186,6 +186,15 @@ enum SelfTest {
         check(um.snapshot.ready, "plan limits (local): 5-hour " + (f5.active ? "\(f5.pct.map { "≈\(Int($0))%" } ?? Fmt.tokens(Int64(f5.tokens))) · resets \(f5.reset.map { tf.string(from: $0) } ?? "?")" : "window not started"))
         check(cm.limits != nil, "exact plan % from Claude Code's status line (only in terminal sessions)", warnOnly: true)
 
+        print("Jump-to scripts (compiled only, nothing is run)")
+        func compiles(_ src: String) -> Bool { var e: NSDictionary?; return NSAppleScript(source: src)?.compileAndReturnError(&e) == true }
+        for b in MediaMonitor.scriptableBrowsers.sorted() where NSWorkspace.shared.urlForApplication(withBundleIdentifier: b) != nil {
+            check(MediaMonitor.tabScript(bundle: b, title: "Say \"Hi\" \\ now").map(compiles) == true, "music tab script: \(MediaMonitor.appName(b))")
+        }
+        for b in ["com.apple.Terminal", "com.googlecode.iterm2"] where NSWorkspace.shared.urlForApplication(withBundleIdentifier: b) != nil {
+            check(compiles(SystemActions.terminalScript(bundle: b, tty: "/dev/ttys001")), "session tab script: \(MediaMonitor.appName(b))")
+        }
+
         print("Permissions")
         check(AXIsProcessTrusted(), "Accessibility (needed for Esc / F-keys / shortcuts / media keys)", warnOnly: true)
         let pg = Process()

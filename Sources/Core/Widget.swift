@@ -175,11 +175,11 @@ enum Registry {
         ("claude-avatar", ClawdWidget.self, "Just the animated pixel Clawd, reacting to what Claude is doing"),
         ("claude-usage", ClaudeUsageWidget.self, "Tokens + prompts with sparkline and plan-limit ring. Tap for the full usage view, swipe for today / 5h / 7 days"),
         ("claude-limits", ClaudeLimitsWidget.self, "Your real 5-hour and weekly plan limits as bars, with reset countdown. Tap for the full usage view"),
-        ("claude-sessions", ClaudeSessionsWidget.self, "One dot per open session: orange = working, green = just finished, amber = needs you"),
+        ("claude-sessions", ClaudeSessionsWidget.self, "One dot per open session: orange = working, green = just finished, amber = needs you. Tap → jump to the one that needs you"),
         ("claude-app", ClaudeAppWidget.self, "Ask Claude: opens the Claude app (or claude.ai). Hold for a new chat in your browser"),
         ("claude-new", ClaudeNewWidget.self, "Start a new Claude Code session in Terminal (option: dir, app)"),
         // Media
-        ("now-playing", NowPlayingWidget.self, "Spinning vinyl with album art, scrolling title, progress. Tap the record to play/pause, the title to open the app playing, hold for the DJ board"),
+        ("now-playing", NowPlayingWidget.self, "Spinning vinyl with album art, scrolling title, progress. Tap for the DJ board, tap the record to jump to what's playing (the exact browser tab), hold to play/pause, swipe to skip"),
         ("media-controls", MediaControlsWidget.self, "Previous / play-pause / next buttons"),
         ("visualizer", VisualizerWidget.self, "Animated equalizer bars that dance while music plays"),
         // System
@@ -201,7 +201,7 @@ enum Registry {
         ("calendar", CalendarWidget.self, "Your next calendar event with countdown"),
         // Controls
         ("brightness", BrightnessWidget.self, "Brightness. Compact: tap opens a full slider, slide to adjust, hold for Night Shift"),
-        ("volume", VolumeWidget.self, "Volume. Compact: tap opens the DJ board (fader, deck, output), slide to adjust, hold to mute"),
+        ("volume", VolumeWidget.self, "Volume. Compact: tap to mute / unmute, slide to adjust, hold for the DJ board (fader, deck, output)"),
         ("keyboard-light", KeyboardLightWidget.self, "Keyboard backlight slider (style: slider | compact)"),
         ("night-shift", NightShiftWidget.self, "Toggle Night Shift (warmer screen at night)"),
         ("output-device", OutputDeviceWidget.self, "Current sound output — tap to switch speakers / headphones / AirPods"),

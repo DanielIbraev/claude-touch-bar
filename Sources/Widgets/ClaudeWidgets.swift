@@ -384,7 +384,8 @@ final class ClaudeSessionsWidget: Widget {
     override class var defaultWidth: CGFloat { 96 }
     override var wantsAnimation: Bool { true }
     override func animate(frame: Int) { if frame % 3 == 0 { needsDisplay = true } }
-    override func defaultTap(at p: NSPoint) { SystemActions.openApp("/Applications/Claude.app") }
+    /// Tap: jump to the session that needs you (or just finished / is working) — its own terminal tab or the Claude app.
+    override func defaultTap(at p: NSPoint) { SystemActions.activateOwner(of: env.claude.summary(now: Date()).focusPid) }
 
     override func draw(_ dirtyRect: NSRect) {
         panel()

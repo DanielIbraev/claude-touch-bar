@@ -35,12 +35,12 @@ https://github.com/user-attachments/assets/faf8dbf5-05a6-43cc-877f-9c53f6e76b4b
   - He jumps and cheers when your answer is ready.
   - He waves a red **!** when Claude needs your OK.
   - He naps when things are quiet.
-- ✅ **Know the moment Claude is done.** The bar flashes green: `✓ Done · your task · 1m 27s`. Tap it to jump back.
+- ✅ **Know the moment Claude is done.** The bar flashes green: `✓ Done · your task · 1m 27s`. Tap it to jump back, right to the Terminal or iTerm tab that session runs in.
 - 📊 **See your Claude plan limits all the time**: how full your 5-hour window is and when it resets, plus when your week resets. The 5-hour % is the same number the Claude app shows, read from the Claude app's own files on your Mac (≈ when Claude Code has been busy since).
-- 🎵 **Now playing, from any app:** YouTube Music, YouTube in your browser, Spotify, Apple Music, Podcasts. It's shown on a spinning record: tap the record to pause, tap the title to jump to the app that's playing, swipe to skip.
-- 👆 **Tap anything to expand it:** volume becomes a DJ deck, the clock shows seconds, date and battery health, your limits show the full picture.
+- 🎵 **Now playing, from any app:** YouTube Music, YouTube in your browser, Spotify, Apple Music, Podcasts. It's shown on a spinning record: tap it for the DJ deck, tap the record to jump straight to what's playing (the exact YouTube Music or YouTube tab, not just the browser), hold to pause, swipe to skip.
+- 👆 **Tap anything to expand it:** now playing becomes a DJ deck, the clock shows seconds, date and battery health, your limits show the full picture.
 - 🟧 **Poke Clawd** for sunglasses, waves, dance breaks, a coffee in the morning, a jam session when music's on… and tap him five times fast for a secret.
-- ☀️ 🔊 **Brightness and volume work like they always did.** Tap for a big slider, or press and slide.
+- ☀️ 🔊 **Brightness and volume work like they always did.** Tap brightness for a big slider, tap volume to mute, or press and slide either.
 - 🔋 **Battery that says what it's doing:** "⚡ Charging", "Plugged in" or "3h 12m left".
 - ✨ **48 widgets in all:** a focus timer, world clock, next calendar event, CPU, Wi-Fi, dark mode, mic mute and more.
 - 🔒 **Always on.** It starts with your Mac, stays lit while you use it, and fixes itself if anything goes wrong.
@@ -96,9 +96,9 @@ Widgets open into a full-width view, the way brightness does on the normal Touch
 
 | Tap… | You get |
 |---|---|
-| **🔊 Volume** (or hold Now playing) | ![DJ board](docs/img/panel-dj.png) A DJ deck: the record spins with what's playing, play/skip, stereo meters, a master fader for your volume, mute, and which speakers or headphones you're using (tap to switch). |
+| **🎵 Now playing** (or hold 🔊 Volume) | ![DJ board](docs/img/panel-dj.png) A DJ deck: the record spins with what's playing, play/skip, stereo meters, a master fader for your volume, mute, and which speakers or headphones you're using (tap to switch). |
 | **🕐 Clock, date or battery** | ![time panel](docs/img/panel-time.png) A big clock with live seconds, the full date, how far through the year you are, and battery health, cycle count, charger watts and temperature. |
-| **📊 Plan limits or usage** | ![usage panel](docs/img/panel-usage.png) Your 5-hour and weekly limits with exact reset times, where the number comes from, and today's tokens hour by hour. Tap the 5-hour side to refresh it from the Claude app. |
+| **📊 Plan limits or usage** | ![usage panel](docs/img/panel-usage.png) Your 5-hour and weekly limits with exact reset times, where the number comes from, and today's tokens hour by hour. Tap it to recount everything from scratch. |
 | **CPU, memory, storage** | ![system panel](docs/img/panel-system.png) CPU with a graph and the busiest apps, memory, free space, network speed and your IP, and uptime. |
 
 ### Meet the whole Clawd
@@ -172,8 +172,8 @@ Fixed in 1.5.1. With "Automatically adjust brightness" on, macOS keeps a curve o
 Fixed in 1.4: after sleep, wake or unlock, ClaudeBar rebuilds its Touch Bar from scratch, because macOS drops the old one. Clicking **Show ClaudeBar** in the menu does the same.
 
 **How does it know my plan limits without going online?**
-1. **5-hour limit:** the Claude desktop app keeps the % it shows you in its own storage on your Mac. ClaudeBar reads that file (read-only, nothing is sent anywhere) and adds any Claude Code use since, marked ≈. Opening the Claude app refreshes it, and tapping the 5-hour side of the usage view does that for you.
-2. **Weekly limit:** each time the Claude app checks your plan, it logs your 5-hour and weekly % to a small file on your Mac (`plan-usage-history.json`). ClaudeBar starts from the latest weekly reading and adds your Claude Code use since, marked ≈. It learns how many tokens make up 1% of *your* week from the app's past readings, so it adapts to your plan (and to plan changes). Opening the usage page in the Claude app gives it a fresh reading.
+1. **5-hour limit:** the Claude desktop app keeps the % it shows you in its own storage on your Mac. ClaudeBar reads that file (read-only, nothing is sent anywhere) and adds any Claude Code use since, marked ≈.
+2. **Weekly limit:** each time the Claude app checks your plan, it logs your 5-hour and weekly % to a small file on your Mac (`plan-usage-history.json`). ClaudeBar starts from the latest weekly reading and adds your Claude Code use since, marked ≈. It learns how many tokens make up 1% of *your* week from the app's past readings, so it adapts to your plan (and to plan changes). **Keep it exact:** the Claude app only re-checks your plan in the background if you've clicked its menu-bar icon in the last 24 hours. Click it once a day and ClaudeBar shows the app's exact numbers, picked up within seconds. The usage view tells you when its reading is old.
 3. Claude Code's terminal status line, when you use it, gives exact numbers and wins whenever it's newer.
 4. With none of these around, it works out the 5-hour window from your local transcripts and shows usage and the reset time.
 

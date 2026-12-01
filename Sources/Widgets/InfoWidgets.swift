@@ -404,7 +404,11 @@ final class CalendarWidget: Widget {
 
     override func update() { if Clock.t() - lastFetch > 60 { fetch() }; needsDisplay = true }
     override func defaultTap(at p: NSPoint) {
-        if granted || Clock.isDemo { SystemActions.openApp("/System/Applications/Calendar.app") }
+        // Open the event itself (Calendar's own ical:// link), not just the Calendar app.
+        if let e = next, let id = e.calendarItemIdentifier.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+           let u = URL(string: "ical://ekevent/\(id)?method=show&options=more"), !Clock.isDemo {
+            NSWorkspace.shared.open(u)
+        } else if granted || Clock.isDemo { SystemActions.openApp("/System/Applications/Calendar.app") }
         else { Actions.perform("url:x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars", env: env) }
     }
 

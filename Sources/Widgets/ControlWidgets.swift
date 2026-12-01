@@ -83,6 +83,9 @@ class SliderWidget: Widget {
     var muted: Bool { false }
     func altAction() {}                          // icon tap (slider) / hold (compact)
     var altActive: Bool { false }
+    /// Compact style: what a tap and a hold do. Default: tap opens the full-width panel, hold runs the alt action.
+    func compactTap() { if let k = panelKind, env.app?.expand(k) != true { altAction() } }   // no Touch Bar (notch island): alt action
+    func compactHold() { altAction() }
 
     required init(config: WidgetConfig, env: Env) {
         var c = config
@@ -108,7 +111,7 @@ class SliderWidget: Widget {
             let work = DispatchWorkItem { [weak self] in
                 guard let self, self.pressed, !self.moved else { return }
                 self.held = true
-                self.altAction()
+                self.compactHold()
                 self.needsDisplay = true
             }
             holdWork = work
@@ -130,7 +133,7 @@ class SliderWidget: Widget {
         defer { dragging = false; needsDisplay = true }
         guard p != nil, !moved, !held else { return }
         if compact {
-            if let k = panelKind, env.app?.expand(k) != true { altAction() }   // no Touch Bar (notch island): mute / Night Shift
+            compactTap()
         } else if startX <= 28 {
             altAction()
         }
@@ -208,6 +211,9 @@ final class VolumeWidget: SliderWidget {
     override func write(_ v: Float) { Volume.set(v) }
     override var muted: Bool { !Clock.isDemo && Volume.isMuted }
     override func altAction() { Volume.setMuted(!Volume.isMuted); needsDisplay = true }
+    /// Tap mutes / unmutes (like the mute key); hold (or slide) for the DJ deck with the full volume fader.
+    override func compactTap() { altAction() }
+    override func compactHold() { env.app?.expand("dj") }
     override func symbol(for v: Float) -> String {
         if v < 0.01 { return "speaker.slash.fill" }
         return v < 0.34 ? "speaker.wave.1.fill" : (v < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill")

@@ -16,7 +16,11 @@ final class UsageMonitor {
         var hits: [Hit] = []                    // "usage limit reached" moments (calibrate the plan %)
         var budget5: Double?                    // cost-weighted tokens that fill a 5-hour window (learned from the Claude app's exact %)
         var budget7: Double?                    // …and the whole week (learned from the Claude app's weekly readings)
+        var cal5: [Cal]?                        // past 5-hour readings from the Claude app, to learn budget5 from more than one
     }
+
+    /// One exact 5-hour reading: at time `t` the window was `pct`% full after `used` weighted tokens of Claude Code.
+    struct Cal: Codable { var t: Double; var pct: Double; var used: Double }
 
     /// One plan window (the 5-hour session or the week).
     struct Window {
@@ -63,6 +67,13 @@ final class UsageMonitor {
     private var cache = Cache()
     private var loaded = false
     private var running = false
+    private var pending = false
+    private var pendingFull = false
+    private var waiters: [() -> Void] = []          // called when the running scan finishes
+    private var pendingWaiters: [() -> Void] = []   // …when the queued one does
+    private var sourceStamp = ""
+    /// True while a full recount runs (the usage panel says so).
+    private(set) var recounting = false
     private var seenIDs: [String: Set<String>] = [:]
     private let root: URL
     private let cacheURL: URL
@@ -73,25 +84,92 @@ final class UsageMonitor {
     }()
     private let isoPlain = ISO8601DateFormatter()
 
+    /// "2026-12-01T14:36:10.629Z" → Date. Transcripts always use this exact UTC form, and Foundation's formatter was
+    /// most of a full recount's time, so it's parsed by hand (the formatter remains the fallback for anything else).
+    private func parseDate(_ s: String) -> Date? {
+        var u = Array(s.utf8)
+        if u.count >= 20, u[4] == 45, u[7] == 45, u[10] == 84, u[13] == 58, u[16] == 58, u.last == 90 {
+            func n(_ a: Int, _ len: Int) -> Int? {
+                var v = 0
+                for i in a..<a + len { let c = Int(u[i]) - 48; guard (0...9).contains(c) else { return nil }; v = v * 10 + c }
+                return v
+            }
+            if let y = n(0, 4), let mo = n(5, 2), let d = n(8, 2), let h = n(11, 2), let mi = n(14, 2), let sec = n(17, 2),
+               (1...12).contains(mo), (1...31).contains(d) {
+                var frac = 0.0
+                if u.count > 20, u[19] == 46 {
+                    var scale = 0.1
+                    for c in u[20..<(u.count - 1)] { let k = Int(c) - 48; guard (0...9).contains(k) else { break }; frac += Double(k) * scale; scale /= 10 }
+                } else if u.count != 20 { u = [] }
+                if !u.isEmpty {
+                    // days since 1970-01-01 (Howard Hinnant's days_from_civil)
+                    let yy = mo <= 2 ? y - 1 : y
+                    let era = (yy >= 0 ? yy : yy - 399) / 400
+                    let yoe = yy - era * 400
+                    let doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1
+                    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+                    let days = era * 146_097 + doe - 719_468
+                    return Date(timeIntervalSince1970: Double(days * 86_400 + h * 3600 + mi * 60 + sec) + frac)
+                }
+            }
+        }
+        return iso.date(from: s) ?? isoPlain.date(from: s)
+    }
+
     init() {
         let home = FileManager.default.homeDirectoryForCurrentUser
         root = home.appendingPathComponent(".claude/projects")
         cacheURL = home.appendingPathComponent(".claudebar/usage-cache.json")
     }
 
-    func refresh() {
-        guard !running else { return }
+    /// Re-reads anything new. `full` throws away the token tally and counts every transcript again from scratch
+    /// ("Recount Claude Usage"). A request that arrives mid-scan runs right after it instead of being dropped.
+    func refresh(full: Bool = false, then done: (() -> Void)? = nil) {
+        guard !running else {
+            pending = true; pendingFull = pendingFull || full
+            if let done { pendingWaiters.append(done) }
+            return
+        }
+        if let done { waiters.append(done) }
         running = true
+        recounting = full
         queue.async { [self] in
             if !loaded { load(); loaded = true }
+            if full {
+                let keep = cache
+                cache = Cache()
+                cache.budget5 = keep.budget5; cache.budget7 = keep.budget7; cache.cal5 = keep.cal5
+                seenIDs = [:]
+            }
             scan()
-            save()
             let snap = makeSnapshot()
+            save()
             DispatchQueue.main.async {
                 self.realSnapshot = snap
                 self.running = false
+                self.recounting = false
+                let w = self.waiters; self.waiters = []
                 self.onUpdate?()
+                w.forEach { $0() }
+                if self.pending {
+                    let f = self.pendingFull, pw = self.pendingWaiters
+                    self.pending = false; self.pendingFull = false; self.pendingWaiters = []
+                    self.refresh(full: f) { pw.forEach { $0() } }
+                }
             }
+        }
+    }
+
+    /// Cheap check (a few file stats) for a new reading from the Claude app; refreshes right away when there is one,
+    /// so an exact number shows up within seconds instead of at the next 45-second scan.
+    func checkSources() {
+        guard !Clock.isDemo, loaded, !running else { return }
+        queue.async { [self] in
+            let s = ClaudeAppUsage.stamp()
+            guard s != sourceStamp else { return }
+            let first = sourceStamp.isEmpty
+            sourceStamp = s
+            if !first { DispatchQueue.main.async { self.refresh() } }
         }
     }
 
@@ -182,20 +260,41 @@ final class UsageMonitor {
     private static let patToolResult = Array("\"tool_result\"".utf8)
     private static let patLimit = Array("\"rateLimitType\"".utf8)
 
+    private static let patMsgID = Array("\"id\":\"msg_".utf8)
+    private static let patRequestID = Array("\"requestId\":\"".utf8)
+
+    /// The string right after the first `pat` in the line, up to the closing quote (short ids only).
+    private func value(after pat: [UInt8], in line: UnsafeRawBufferPointer) -> String? {
+        guard let base = line.baseAddress,
+              let hit = pat.withUnsafeBytes({ p in memmem(base, line.count, p.baseAddress, p.count) }) else { return nil }
+        let start = base.distance(to: UnsafeRawPointer(hit)) + pat.count
+        let end = min(line.count, start + 128)
+        guard start < end, let q = memchr(base + start, 0x22, end - start) else { return nil }
+        let len = base.distance(to: UnsafeRawPointer(q)) - start
+        return String(decoding: UnsafeRawBufferPointer(start: base + start, count: len), as: UTF8.self)
+    }
+
     private func contains(_ line: UnsafeRawBufferPointer, _ pat: [UInt8]) -> Bool {
         pat.withUnsafeBytes { p in memmem(line.baseAddress, line.count, p.baseAddress, p.count) != nil }
     }
 
     private func handle(_ line: UnsafeRawBufferPointer, ids: inout Set<String>) {
+        // Tool output (file contents, command logs…) is most of a transcript's bytes and never carries token counts.
+        // Its marker sits near the start of the line, so look there and skip the rest unread.
+        if line.count > 4096, contains(UnsafeRawBufferPointer(rebasing: line[0..<1024]), Self.patToolResult) { return }
         if contains(line, Self.patLimit) { recordLimitHit(Data(bytes: line.baseAddress!, count: line.count)) }
         let isAssistant = contains(line, Self.patAssistant) && contains(line, Self.patUsage)
         let isPrompt = !isAssistant && line.count < 200_000 && contains(line, Self.patUser) && !contains(line, Self.patToolResult)
         guard isAssistant || isPrompt else { return }
+        // Claude Code writes one line per content block of a reply, all with the same ids and usage: skip repeats
+        // before paying for a JSON parse (the key below matches the one built from the parsed message).
+        if isAssistant, let mid = value(after: Self.patMsgID, in: line), let rid = value(after: Self.patRequestID, in: line),
+           ids.contains("msg_" + mid + ":" + rid) { return }
 
         let data = Data(bytes: line.baseAddress!, count: line.count)
         guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let ts = j["timestamp"] as? String,
-              let date = iso.date(from: ts) ?? isoPlain.date(from: ts) else { return }
+              let date = parseDate(ts) else { return }
         let hourKey = String(Int(date.timeIntervalSince1970 / 3600))
 
         if isAssistant {
@@ -234,7 +333,7 @@ final class UsageMonitor {
     /// A "usage limit reached" line tells us exactly when the plan filled up (and when it resets).
     private func recordLimitHit(_ data: Data) {
         guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let ts = j["timestamp"] as? String, let at = (iso.date(from: ts) ?? isoPlain.date(from: ts))?.timeIntervalSince1970 else { return }
+              let ts = j["timestamp"] as? String, let at = parseDate(ts)?.timeIntervalSince1970 else { return }
         let info = ((j["apiErrorParams"] as? [String: Any])?["rate_limit_info"] as? [String: Any]) ?? (j["quotaLimits"] as? [String: Any])
         guard let i = info, (i["status"] as? String) == "rejected",
               let reset = (i["resetsAt"] as? NSNumber)?.doubleValue, let kind = i["rateLimitType"] as? String else { return }
@@ -258,7 +357,14 @@ final class UsageMonitor {
             let start = Int(a.resetsAt.timeIntervalSince1970 / 60) - 300
             let obs = Int(a.observedAt.timeIntervalSince1970 / 60)
             let before = sum(start, obs), after = sum(obs + 1, nowMin)
-            if before > 0, a.utilization >= 0.03 { cache.budget5 = before / a.utilization }
+            // Remember each reading; the plan size is the median of the last few (one early reading alone is noisy).
+            if before > 0, a.utilization >= 0.05 {
+                var cal = (cache.cal5 ?? []).filter { $0.t > now.timeIntervalSince1970 - 14 * 86_400 && abs($0.t - a.observedAt.timeIntervalSince1970) > 1 }
+                cal.append(Cal(t: a.observedAt.timeIntervalSince1970, pct: a.utilization * 100, used: before))
+                cal.sort { $0.t < $1.t }
+                cache.cal5 = Array(cal.suffix(12))
+                cache.budget5 = median(cache.cal5!.suffix(5).map { $0.used / ($0.pct / 100) })
+            }
             var pct = a.utilization * 100
             var extra = 0.0
             if after > 0, let b = cache.budget5, b > 0 { extra = after / b * 100 }

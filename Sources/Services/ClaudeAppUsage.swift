@@ -18,6 +18,24 @@ enum ClaudeAppUsage {
     private static var cached = State()
     private static var cachedStamp = ""
 
+    private static var historyURL: URL {
+        directory.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("plan-usage-history.json")
+    }
+
+    /// Changes whenever the Claude app writes a new reading (sizes and dates of its files only; nothing is read).
+    static func stamp() -> String {
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
+        var parts: [String] = []
+        for f in (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys)) ?? [] where f.pathExtension == "log" || f.pathExtension == "ldb" {
+            let v = try? f.resourceValues(forKeys: Set(keys))
+            parts.append("\(f.lastPathComponent):\(v?.fileSize ?? 0):\(v?.contentModificationDate?.timeIntervalSince1970 ?? 0)")
+        }
+        let v = try? historyURL.resourceValues(forKeys: Set(keys))
+        parts.append("h:\(v?.fileSize ?? -1):\(v?.contentModificationDate?.timeIntervalSince1970 ?? 0)")
+        return parts.sorted().joined(separator: "|")
+    }
+
     /// What the Claude app last saw: the 5-hour usage, and when the weekly limit resets.
     /// Re-reads only when the app's storage files change (call from a background queue).
     static func read() -> State {
@@ -59,7 +77,7 @@ enum ClaudeAppUsage {
     /// The Claude app appends a sample to plan-usage-history.json each time it checks your plan
     /// (at most every few minutes, kept for 30 days). Read-only; re-read only when the file changes.
     static func history() -> [Sample] {
-        let url = directory.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("plan-usage-history.json")
+        let url = historyURL
         let v = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         let stamp = "\(v?.fileSize ?? -1):\(v?.contentModificationDate?.timeIntervalSince1970 ?? 0)"
         if stamp == historyStamp { return historyCache }

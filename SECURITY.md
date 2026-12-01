@@ -25,7 +25,7 @@ check it before you install it.
 
 ## Permissions it may ask for (only when you use the feature)
 - **Accessibility**: to send keys (Esc, F-keys, shortcuts) and media keys.
-- **Automation**: Dark Mode (System Events), and the Spotify/Music fallback for now playing.
+- **Automation**: Dark Mode (System Events), the Spotify/Music fallback for now playing, and, only when you tap to jump there, selecting the browser tab that's playing your music or the Terminal/iTerm tab a Claude session runs in.
 - **Calendar**: only if you add the `calendar` widget.
 
 ## Private macOS APIs

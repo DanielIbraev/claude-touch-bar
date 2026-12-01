@@ -35,7 +35,10 @@ final class Env {
     private var lastPoll: [Int: Double] = [:]
 
     lazy var claude: ClaudeMonitor = { let m = ClaudeMonitor(); register(1) { m.poll() }; return m }()
-    lazy var usage: UsageMonitor = { let m = UsageMonitor(); if !Clock.isDemo { m.refresh() }; register(45) { m.refresh() }; return m }()
+    /// True while a usage recount runs (without starting the usage monitor if nothing uses it).
+    var recountingUsage: Bool { usageRef?.recounting == true }
+    private var usageRef: UsageMonitor?
+    lazy var usage: UsageMonitor = { let m = UsageMonitor(); usageRef = m; if !Clock.isDemo { m.refresh() }; register(45) { m.refresh() }; register(5) { m.checkSources() }; return m }()
     lazy var system: SystemMonitor = { let m = SystemMonitor(); m.sample(); register(1) { m.sample() }; return m }()
     lazy var network: NetworkMonitor = { let m = NetworkMonitor(); register(1) { m.sample() }; return m }()
     lazy var media: MediaMonitor = { let m = MediaMonitor(); m.poll(); register(1.5) { m.poll() }; return m }()

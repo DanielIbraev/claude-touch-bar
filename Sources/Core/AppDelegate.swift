@@ -391,7 +391,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     private func tick() {
         env.tick()
         if hasTouchBar, touchBar.isVisible { visibleWidgets.forEach { $0.update() } }
-        if currentPage == Self.panelPage, Clock.t() - env.lastTouch > panelTimeout, !visibleWidgets.contains(where: { $0.pressed }) {
+        if currentPage == Self.panelPage, Clock.t() - env.lastTouch > panelTimeout, !visibleWidgets.contains(where: { $0.pressed }),
+           !env.recountingUsage {   // stay open while a usage recount runs, so you see the result
             showPage(returnPage)
         }
         // hot-reload config.json
@@ -485,7 +486,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
 
     @objc private func menuMinimize() { minimize() }
     @objc private func menuReload() { loadConfig(); schedule() }
-    @objc private func rescan() { env.usage.refresh() }
+    /// Counts every transcript again from scratch, then shows the result on the Touch Bar.
+    @objc private func rescan() { env.usage.refresh(full: true) { [weak self] in self?.expand("usage") } ; expand("usage") }
     @objc func openConfig() { NSWorkspace.shared.open(AppConfig.url) }
     @objc func openCustomizer() { CustomizerWindow.show() }
     @objc private func openGitHub() { NSWorkspace.shared.open(URL(string: "https://github.com/DanielIbraev/claude-touch-bar")!) }

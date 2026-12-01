@@ -8,7 +8,7 @@ import QuartzCore
 // Control Strip). Each one has a mini Clawd on the left who reacts to what the panel shows.
 //
 //   tap Plan limits / Claude usage → usage panel      tap Clock / Date / Battery → time panel
-//   tap Volume (or hold Now playing) → DJ board       tap CPU / Memory / Stats / Disk → system panel
+//   tap Now playing / hold Volume → DJ board       tap CPU / Memory / Stats / Disk → system panel
 
 class PanelWidget: Widget {
     override class var defaultWidth: CGFloat { 900 }
@@ -63,7 +63,7 @@ class PanelWidget: Widget {
 // MARK: - Usage
 
 final class UsagePanelWidget: PanelWidget {
-    private var flash = 0.0
+    private var doneAt = -100.0
     override var clawdMood: Clawd.Mood {
         if env.claude.summary(now: Clock.date()).kind == .working { return .working }
         guard let p = Plan.status(env).five.pct else { return .idle }
@@ -72,14 +72,16 @@ final class UsagePanelWidget: PanelWidget {
 
     private var cols: [NSRect] { columns([1.15, 1.05, 1]) }
 
+    /// Tap: count every Claude Code transcript again from scratch and re-read the Claude app's latest numbers.
     override func defaultTap(at p: NSPoint) {
-        if cols[0].contains(NSPoint(x: p.x, y: 15)), !Clock.isDemo {
-            // The Claude app re-checks your usage when it opens, and ClaudeBar picks that up.
-            SystemActions.openApp("/Applications/Claude.app")
-        }
-        env.usage.refresh()
-        flash = Clock.t()
+        guard !Clock.isDemo else { return }
+        env.usage.refresh(full: true) { [weak self] in self?.doneAt = Clock.t(); self?.env.lastTouch = Clock.t() }   // then show it a few more seconds
+        needsDisplay = true
     }
+
+    /// The Claude app only re-checks your plan in the background if its menu-bar icon was clicked in the last day,
+    /// so an old reading means: click it once and ClaudeBar picks up the exact numbers within seconds.
+    static let syncHint = "click Claude in the menu bar to sync"
 
     override func draw(_ dirtyRect: NSRect) {
         panel()
@@ -101,15 +103,17 @@ final class UsagePanelWidget: PanelWidget {
                      color: Theme.text, in: NSRect(x: r.maxX - 150, y: 2, width: 150, height: 12), align: .right)
         }
         Bar.draw(NSRect(x: r.minX, y: 16, width: r.width, height: 4.5), value: (five.pct ?? 0) / 100, color: Theme.load((five.pct ?? 0) / 100))
-        var src = "worked out from your history"
+        var src = "worked out from your Claude Code use · " + Self.syncHint
         if five.source == "Claude app", let seen = five.seen {
-            src = "from the Claude app · \(Fmt.ago(Date().timeIntervalSince(seen)))" + (five.approx ? " + Claude Code since" : "") + " · tap to refresh"
+            let age = Date().timeIntervalSince(seen)
+            src = "Claude app \(Fmt.ago(age))" + (five.approx ? " + Claude Code since" : "") + (age > 3600 ? " · " + Self.syncHint : " · tap to recount")
         } else if five.source == "Claude Code", let seen = five.seen {
-            src = "from Claude Code · \(Fmt.ago(Date().timeIntervalSince(seen)))"
+            src = "exact, from Claude Code · \(Fmt.ago(Date().timeIntervalSince(seen)))"
         } else if five.pct == nil {
-            src = "open the Claude app once for an exact %"
+            src = five.active ? Self.syncHint + " for a %" : "no Claude use in the last 5 hours"
         }
-        if Clock.t() - flash < 1.2 { src = "refreshing…" }
+        if env.usage.recounting { src = "recounting all your Claude Code use…" }
+        else if Clock.t() - doneAt < 2.5 { src = "recounted ✓ · " + src }
         drawText(src, font: Theme.font(7.5, .medium), color: Theme.dim, in: NSRect(x: r.minX, y: 21, width: r.width, height: 10))
         divider(at: c[0].maxX)
 
@@ -134,13 +138,18 @@ final class UsagePanelWidget: PanelWidget {
         }
         var weekNote = "\(Fmt.tokens(Int64(week.tokens))) tokens this week"
         if week.source == "Claude app", let seen = week.seen {
-            weekNote += " · Claude app \(Fmt.ago(Date().timeIntervalSince(seen)))" + (week.approx ? " + Claude Code since" : "")
+            let age = Date().timeIntervalSince(seen)
+            if age > 6 * 3600 {   // old reading: say so, and how to get a fresh one (room is tight, so drop the token count)
+                weekNote = "Claude app \(Fmt.ago(age))" + (week.approx ? " + Code since" : "") + " · " + Self.syncHint
+            } else {
+                weekNote += " · Claude app \(Fmt.ago(age))" + (week.approx ? " + Claude Code since" : "")
+            }
         } else if week.source == "Claude Code" {
-            weekNote += " · from Claude Code"
+            weekNote += " · exact, from Claude Code"
         } else if week.pct != nil {
-            weekNote += " · worked out from your history"
+            weekNote += " · estimated · " + Self.syncHint
         } else {
-            weekNote += " · open the Claude app's usage page once for a %"
+            weekNote += " · " + Self.syncHint + " for a %"
         }
         drawText(weekNote, font: Theme.font(7.5, .medium), color: Theme.dim, in: NSRect(x: r.minX, y: 21, width: r.width, height: 10))
         divider(at: c[1].maxX)
@@ -314,7 +323,7 @@ final class TimePanelWidget: PanelWidget {
     }
 }
 
-// MARK: - DJ board (tap volume)
+// MARK: - DJ board (tap Now playing, hold Volume)
 
 /// Your sound, as a little DJ deck: the record spins with what's playing, transport buttons,
 /// stereo VU meters, a master fader for the volume and the output you're playing to.

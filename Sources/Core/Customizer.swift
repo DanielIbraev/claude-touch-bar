@@ -113,7 +113,7 @@ enum Catalog {
 
         CatalogEntry(type: "brightness", name: "Brightness", blurb: "Tap to open a big slider", category: .controls,
                      options: [OptionSpec(key: "style", label: "Look", kind: .choice([("Button", "compact"), ("Slider", "slider")]))]),
-        CatalogEntry(type: "volume", name: "Volume", blurb: "Tap to open a big slider", category: .controls,
+        CatalogEntry(type: "volume", name: "Volume", blurb: "Tap to mute, slide to adjust", category: .controls,
                      options: [OptionSpec(key: "style", label: "Look", kind: .choice([("Button", "compact"), ("Slider", "slider")]))]),
         CatalogEntry(type: "mic-mute", name: "Mic mute", blurb: "Mute your mic for calls", category: .controls),
         CatalogEntry(type: "mute", name: "Mute", blurb: "Silence your Mac", category: .controls),

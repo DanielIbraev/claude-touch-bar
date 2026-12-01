@@ -77,8 +77,20 @@ final class MediaMonitor {
     }
 
     /// Bring the app that's playing to the front (or, with nothing playing, the one you used last).
+    /// Music in a browser: jump straight to the tab that's playing it (YouTube Music, YouTube, SoundCloud…), not just the browser.
     func openPlayer() {
-        if let b = track?.bundle, !b.isEmpty, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: b) {
+        if let t = track, Self.browsers.contains(t.bundle) {
+            let bundle = t.bundle, title = t.title
+            DispatchQueue.global(qos: .userInitiated).async {
+                if !Self.focusTab(bundle: bundle, title: title) {
+                    DispatchQueue.main.async {
+                        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
+                            NSWorkspace.shared.openApplication(at: url, configuration: .init())
+                        }
+                    }
+                }
+            }
+        } else if let b = track?.bundle, !b.isEmpty, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: b) {
             NSWorkspace.shared.openApplication(at: url, configuration: .init())
         } else if let p = track?.player {
             SystemActions.run("/usr/bin/open", ["-a", p])
@@ -295,6 +307,94 @@ final class MediaMonitor {
 
     private static let browsers: Set<String> = ["com.google.Chrome", "com.apple.Safari", "company.thebrowser.Browser", "com.brave.Browser",
                                                 "com.microsoft.edgemac", "org.mozilla.firefox", "com.operasoftware.Opera", "com.vivaldi.Vivaldi"]
+
+    private static let chromium: Set<String> = ["com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "com.vivaldi.Vivaldi",
+                                                "com.operasoftware.Opera", "company.thebrowser.Browser"]
+    /// Where music usually plays in a browser, best guess first (used when no tab title matches the song).
+    private static let musicSites = ["music.youtube.com", "open.spotify.com", "soundcloud.com", "youtube.com/watch", "music.apple.com",
+                                     "tidal.com", "deezer.com", "pandora.com", "bandcamp.com", "twitch.tv"]
+
+    /// Selects the browser tab that's playing `title` (or, failing that, a music site) and brings it to the front.
+    /// macOS asks once for permission to control the browser. Runs off the main thread (AppleScript can block).
+    @discardableResult
+    static func focusTab(bundle: String, title: String) -> Bool {
+        guard let script = tabScript(bundle: bundle, title: title) else { return false }   // Firefox etc. can't be scripted
+        return osascript(script) == "ok"
+    }
+
+    /// The AppleScript `focusTab` runs (nil for browsers without AppleScript tabs). Also compiled by the self-test.
+    static func tabScript(bundle: String, title: String) -> String? {
+        func q(_ s: String) -> String {
+            "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        }
+        let needle = q(String(title.prefix(60)))
+        let sites = "{" + musicSites.map(q).joined(separator: ", ") + "}"
+        let script: String
+        if chromium.contains(bundle) {
+            script = """
+            tell application id "\(bundle)"
+              set best to missing value
+              repeat with w in windows
+                set i to 0
+                repeat with t in tabs of w
+                  set i to i + 1
+                  if (title of t) contains \(needle) then
+                    set active tab index of w to i
+                    set index of w to 1
+                    activate
+                    return "ok"
+                  end if
+                  if best is missing value then
+                    repeat with s in \(sites)
+                      if (URL of t) contains (s as text) then set best to {w, i}
+                    end repeat
+                  end if
+                end repeat
+              end repeat
+              if best is not missing value then
+                set w to item 1 of best
+                set active tab index of w to (item 2 of best)
+                set index of w to 1
+                activate
+                return "ok"
+              end if
+            end tell
+            return ""
+            """
+        } else if bundle == "com.apple.Safari" {
+            script = """
+            tell application "Safari"
+              set best to missing value
+              repeat with w in windows
+                repeat with t in tabs of w
+                  if (name of t) contains \(needle) then
+                    set current tab of w to t
+                    set index of w to 1
+                    activate
+                    return "ok"
+                  end if
+                  if best is missing value then
+                    repeat with s in \(sites)
+                      if (URL of t) contains (s as text) then set best to {w, t}
+                    end repeat
+                  end if
+                end repeat
+              end repeat
+              if best is not missing value then
+                set current tab of (item 1 of best) to (item 2 of best)
+                set index of (item 1 of best) to 1
+                activate
+                return "ok"
+              end if
+            end tell
+            return ""
+            """
+        } else {
+            return nil
+        }
+        return script
+    }
+    static var scriptableBrowsers: [String] { Array(chromium) + ["com.apple.Safari"] }
 
     /// Nothing playing: open what you used last; else a music app that's running or installed; else YouTube Music
     /// in your browser. Apple Music only if it's the one you actually use.

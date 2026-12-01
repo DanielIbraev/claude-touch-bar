@@ -251,10 +251,18 @@ enum SystemActions {
     }
 
     /// Walk up the process tree from `pid` and bring the first real app (Terminal, iTerm, VS Code, Claude…) forward.
+    /// In Terminal and iTerm it also selects the exact tab that session runs in, not just the app.
     static func activateOwner(of pid: Int32?) {
         var p = pid ?? 0
+        let tty = pid.flatMap(ttyName)
         for _ in 0..<16 where p > 1 {
             if let app = NSRunningApplication(processIdentifier: p), app.activationPolicy == .regular {
+                if let tty, let bundle = app.bundleIdentifier, ["com.apple.Terminal", "com.googlecode.iterm2"].contains(bundle) {
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        if !focusTerminalTab(bundle: bundle, tty: tty) { DispatchQueue.main.async { app.activate() } }
+                    }
+                    return
+                }
                 app.activate()
                 return
             }
@@ -262,6 +270,59 @@ enum SystemActions {
             p = parent
         }
         openApp("/Applications/Claude.app")
+    }
+
+    /// "/dev/ttys003" for a process running in a terminal tab, else nil.
+    static func ttyName(_ pid: Int32) -> String? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        let dev = info.kp_eproc.e_tdev
+        guard dev != -1, dev != 0, let name = devname(dev, S_IFCHR) else { return nil }
+        let s = String(cString: name)
+        return s.hasPrefix("tty") ? "/dev/" + s : nil
+    }
+
+    /// Selects the Terminal / iTerm tab whose tty is `tty` and brings its window forward. Off the main thread.
+    private static func focusTerminalTab(bundle: String, tty: String) -> Bool {
+        MediaMonitor.osascript(terminalScript(bundle: bundle, tty: tty)) == "ok"
+    }
+
+    /// The AppleScript that selects a Terminal / iTerm tab by tty (also compiled by the self-test).
+    static func terminalScript(bundle: String, tty: String) -> String {
+        bundle == "com.apple.Terminal" ? """
+        tell application "Terminal"
+          repeat with w in windows
+            repeat with t in tabs of w
+              if tty of t is "\(tty)" then
+                set selected of t to true
+                set index of w to 1
+                activate
+                return "ok"
+              end if
+            end repeat
+          end repeat
+        end tell
+        return ""
+        """ : """
+        tell application "iTerm2"
+          repeat with w in windows
+            repeat with t in tabs of w
+              repeat with s in sessions of t
+                if tty of s is "\(tty)" then
+                  tell w to select
+                  tell t to select
+                  tell s to select
+                  activate
+                  return "ok"
+                end if
+              end repeat
+            end repeat
+          end repeat
+        end tell
+        return ""
+        """
     }
 
     private static func parentPID(_ pid: Int32) -> Int32? {

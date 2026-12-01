@@ -15,11 +15,11 @@ if args.contains("--plan") {
     let u = UsageMonitor()
     let done = DispatchSemaphore(value: 0)
     u.onUpdate = { done.signal() }
-    u.refresh()
+    u.refresh(full: args.contains("--full"))   // --plan --full: recount everything from scratch
     while done.wait(timeout: .now() + 0.1) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
     let f = DateFormatter(); f.dateFormat = "EEE h:mm a"
     for (name, w) in [("5-hour", u.snapshot.five), ("week", u.snapshot.seven)] {
-        print("\(name): active=\(w.active) pct=\(w.pct.map { String(format: "%.0f%%", $0) } ?? "n/a")\(w.approx ? " (approx)" : "") source=\(w.source) weighted=\(Fmt.tokens(Int64(w.tokens))) reset=\(w.reset.map { f.string(from: $0) } ?? "—")")
+        print("\(name): active=\(w.active) pct=\(w.pct.map { String(format: "%.0f%%", $0) } ?? "n/a")\(w.approx ? " (approx)" : "") source=\(w.source)\(w.seen.map { " seen=" + Fmt.ago(Date().timeIntervalSince($0)) } ?? "") weighted=\(Fmt.tokens(Int64(w.tokens))) reset=\(w.reset.map { f.string(from: $0) } ?? "—")")
     }
     exit(0)
 }
